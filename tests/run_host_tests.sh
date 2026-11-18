@@ -37,6 +37,7 @@ run snapshot_gate -Isrc tests/snapshot_gate_test.cpp
 run web_input -Isrc tests/web_input_test.cpp
 run adsb_pacing -Isrc tests/adsb_pacing_test.cpp
 run feed_watchdog -Isrc tests/feed_watchdog_test.cpp
+run wifi_roam -Isrc tests/wifi_roam_test.cpp
 run clock_face -Isrc tests/clock_face_test.cpp
 run text_ascii -Isrc tests/text_ascii_test.cpp
 run alert_memory -Isrc tests/alert_memory_test.cpp
