@@ -29,6 +29,7 @@
 #include "battery.h"                 // AXP2101 battery gauge
 #include "rtc_pcf85063.h"            // PCF85063 RTC (offline clock + date)
 #include "audio.h"                   // ES8311 alert pings
+#include "alert_cue.h"               // one alert sound per poll (CuePick)
 #include "alert_memory.h"            // which aircraft the alerts have seen, and when
 #include <string>
 #include <WiFiManager.h>             // captive portal
@@ -350,6 +351,8 @@ void *alert_memory_calloc(size_t n, size_t size) {
 // An emergency squawk (7500/7600/7700) pings when the aircraft enters range squawking it, or
 // when one already in range starts squawking it; again only if it wasn't squawking one in the
 // last ALERT_EMERG_REPING_MS, so a squawk that flickers in the feed doesn't ping every poll.
+// One sound per poll: each event offers its cue and only the most urgent plays, once, after
+// the pass (emergency > alert > new; see alert_cue.h).
 static void checkAudioEvents() {
     if (!audio_present()) return;
     static AlertMemory seen, seenProx, squawked;
@@ -357,6 +360,7 @@ static void checkAudioEvents() {
     static uint32_t lastNew = 0;
     if (!seen.ready() || !seenProx.ready() || !squawked.ready()) return;
     const uint32_t nowMs = millis();
+    CuePick pick;
     for (const Aircraft &ac : g_snap) {
         const double d = geo::haversineKm(g_settings.homeLat, g_settings.homeLon, ac.lat, ac.lon);
         if (d > g_settings.rangeKm) continue;                 // in-range only
@@ -369,24 +373,26 @@ static void checkAudioEvents() {
         // emergency squawk: on entry or mid-flight, in any mode but off
         if (squawk) {
             if (!first && g_alertMode != 0 && !squawked.recent(id, nowMs, ALERT_EMERG_REPING_MS))
-                audio_play(AUDIO_EMERGENCY);                    // its own sound: three rising beeps
+                pick.offer(AUDIO_EMERGENCY);                    // its own sound: three rising beeps
             squawked.touch(id, nowMs);
         }
 
         // proximity: fire once, when an aircraft first crosses into the radius (any drawn aircraft)
         if (g_proximityKm > 0.0f && d <= g_proximityKm) {
-            if (!first && !seenProx.recent(id, nowMs, ALERT_FORGET_MS)) audio_play(AUDIO_ALERT);
+            if (!first && !seenProx.recent(id, nowMs, ALERT_FORGET_MS)) pick.offer(AUDIO_ALERT);
             seenProx.touch(id, nowMs);
         }
 
         // new pings (on first appearing on the scope), gated by the alert mode
         if (isNew && !squawk) {                                           // squawks: above
-            if (ac.military) { if (g_alertMode >= 2) audio_play(AUDIO_ALERT); } // military: modes 2 and 3
-            else if (g_alertMode == 2 && nowMs - lastNew > 3000) {
-                audio_play(AUDIO_NEW);                                          // new contact (rate-limited)
-                lastNew = nowMs;
-            }
+            if (ac.military) { if (g_alertMode >= 2) pick.offer(AUDIO_ALERT); } // military: modes 2 and 3
+            else if (g_alertMode == 2 && nowMs - lastNew > 3000)
+                pick.offer(AUDIO_NEW);                                          // new contact (rate-limited)
         }
+    }
+    if (pick.any) {
+        audio_play(pick.cue);
+        if (pick.cue == AUDIO_NEW) lastNew = nowMs;   // the rate limit counts pings actually played
     }
     first = false;
 }
