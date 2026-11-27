@@ -1,7 +1,9 @@
 #include "coastline.h"
 #include "coastline_data.h"
 #include "geo.h"
+#include "coast_raster.h"
 #include <vector>
+#include <mutex>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -70,6 +72,11 @@ static void build_boxes() {
 
 // Same window as the per-point reject in coastline_project (incl. the antimeridian wrap):
 // a box that misses it holds no point in range.
+// Built once, whichever caller comes first: the UI (scope coastline) and the network task
+// (satellite image coastline) can both need them.
+static std::once_flag s_boxesOnce;
+static void ensure_boxes() { std::call_once(s_boxesOnce, build_boxes); }
+
 static bool box_hits(const PolyBox &b, double homeLat, double homeLon, double latMargin, double lonMargin) {
     const double S = (double)COAST_SCALE;
     if (b.latMax / S < homeLat - latMargin || b.latMin / S > homeLat + latMargin) return false;
@@ -89,7 +96,7 @@ void coastline_project(double homeLat, double homeLon, double rangeKm,
     const double cosLat    = cos(homeLat * M_PI / 180.0);
     const double lonMargin = latMargin / (cosLat < 0.15 ? 0.15 : cosLat);
 
-    if (!s_boxes) build_boxes();
+    ensure_boxes();
     const int16_t *p = COAST_PTS;
     const PolyBox *c = s_chunks;
     for (int poly = 0; poly < COAST_NUM_POLYS; ++poly) {
@@ -157,4 +164,36 @@ void coastline_draw(lv_draw_ctx_t *ctx, lv_color_t color, lv_opa_t opa, lv_coord
             lv_draw_line(ctx, &d, &a, &b);
         }
     }
+}
+
+int coastline_draw_into_image(uint16_t *img, int size, const CloudBox &box, uint16_t rgb565) {
+    if (!img || size <= 0) return 0;
+    ensure_boxes();
+    const coast_raster::Map m = coast_raster::map_for(box, size);
+    // Points of interest lie in the box; a small margin keeps segments that cross its edge.
+    const double cLat = (box.south + box.north) / 2, cLon = (box.west + box.east) / 2;
+    const double latMargin = (box.north - box.south) / 2 + 0.1;
+    const double lonMargin = (box.east - box.west) / 2 + 0.1;
+    const double S = (double)COAST_SCALE;
+    int written = 0;
+    const int16_t *p = COAST_PTS;
+    const PolyBox *c = s_chunks;
+    for (int poly = 0; poly < COAST_NUM_POLYS; ++poly) {
+        const int n = COAST_POLY_LEN[poly];
+        const int nc = (n + COAST_CHUNK - 1) / COAST_CHUNK;
+        if (s_boxes && !box_hits(s_boxes[poly], cLat, cLon, latMargin, lonMargin)) {
+            p += n * 2; c += nc; continue;
+        }
+        for (int k = 0; k < nc; ++k) {
+            if (s_chunks && !box_hits(c[k], cLat, cLon, latMargin, lonMargin)) continue;
+            // Each chunk's segments, plus the one joining it to the next chunk.
+            const int i0 = k * COAST_CHUNK;
+            const int i1 = (i0 + COAST_CHUNK < n) ? i0 + COAST_CHUNK : n - 1;
+            for (int i = i0; i < i1; ++i)
+                written += coast_raster::segment(img, m, p[i * 2] / S, p[i * 2 + 1] / S,
+                                                 p[i * 2 + 2] / S, p[i * 2 + 3] / S, rgb565);
+        }
+        p += n * 2; c += nc;
+    }
+    return written;
 }

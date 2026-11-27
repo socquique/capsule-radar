@@ -5,6 +5,7 @@
 #include "sat_select.h"
 #include "eum_time.h"
 #include "cloud_box.h"
+#include "coastline.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -182,9 +183,16 @@ CloudFetchResult cloud_image_fetch(double lat, double lon) {
             Serial.println("[clouds] keeping the last image");
             return CLOUD_FETCH_BLANK;
         }
+        // EUMETSAT never draws the coastline layer, so draw ours into the frame, after the
+        // blank check (a coastline alone is about 3 % lit) and with the box it was asked for.
+        const uint32_t t0 = micros();
+        const int coastPx = coastline_draw_into_image(cloud_image_back_buffer(), WX_RADAR_SIZE,
+                                                      box, CLOUD_COAST_RGB565);
         // Stamped with the frame's own time, not the download time.
         cloud_image_commit(frame, lat, lon, "EUMETSAT");
         log_frame("Meteosat", frame, "updated", bytes, lit);
+        Serial.printf("[clouds] coastline drawn: %d px in %lu ms\n", coastPx,
+                      (unsigned long)((micros() - t0 + 500) / 1000));
         return CLOUD_FETCH_OK;
     }
 

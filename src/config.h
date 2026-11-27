@@ -96,6 +96,10 @@ static const float WEB_RANGE_KM[]   = {10.0f, 15.0f, 25.0f, 30.0f, 50.0f, 100.0f
 // (the widest any source needs is about 5.9 deg, at 70 deg latitude).
 #define CLOUD_BOX_HALF_LAT_DEG      2.0
 #define CLOUD_BOX_MAX_HALF_LON_DEG  6.0
+// Meteosat frames get the firmware's own coastline drawn in (EUMETSAT draws only the first
+// layer of a request, so it never sends one). Light grey, one pixel wide, RGB565 as the JPEG
+// decoder stores it.
+#define CLOUD_COAST_RGB565      0xDEDB
 
 // ---------- Screen geometry (AMOLED defaults; LCD 2.1 overrides below) ----------
 #if !defined(BOARD_LCD21)
