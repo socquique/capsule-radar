@@ -402,7 +402,7 @@ static void adsb_task(void*) {
             char wantHex[10];
             if (photo_pending(wantHex, sizeof(wantHex))) photo_fetch(wantHex);
         }
-        if (conn && roam_check(roam)) {          // between fetches, never inside one
+        if (WIFI_ROAM_ENABLED && conn && roam_check(roam)) {   // between fetches, never inside one
             roamMoveAt = millis();
             roamRetried = false;
         }

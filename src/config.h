@@ -182,6 +182,9 @@ static const float WEB_RANGE_KM[]   = {10.0f, 15.0f, 25.0f, 30.0f, 50.0f, 100.0f
 // ---------- WiFi: move to a clearly stronger mesh node (src/wifi_roam.h) ----------
 // The join already picks the strongest node; these let a connected radar look again, so a
 // mesh restart that left it on a far node doesn't keep it there until the next reboot.
+// Set to 0 to turn it off: no background scans and no moves (the join still picks the
+// strongest node, as before).
+#define WIFI_ROAM_ENABLED         1
 #define WIFI_ROAM_FIRST_CHECK_MS  180000UL  // first look 3 min after WiFi comes up
 #define WIFI_ROAM_PERIOD_MS       600000UL  // then every 10 min
 #define WIFI_ROAM_MAX_PERIOD_MS  2400000UL  // slowed down (below) at most to every 40 min
