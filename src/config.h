@@ -39,6 +39,19 @@ static const float WEB_RANGE_KM[]   = {10.0f, 15.0f, 25.0f, 30.0f, 50.0f, 100.0f
 #define WEATHER_REFRESH_MS  1800000UL      // 30 minutes; forecast data changes slowly
 #define WX_RADAR_REFRESH_MS 300000UL       // RainViewer frames update about every 5 minutes
 #define CLOUD_IMAGE_REFRESH_MS 600000UL    // EUMETSAT MTG cloud imagery; cache for 10 minutes
+// EUMETSAT: the Meteosat layer, and its frame list, read before each image to ask for the
+// newest frame by its time (a request without a time returns a cached image that no longer
+// changes). GeoColour works day and night: natural colour by day, clouds over city lights at
+// night.
+#define CLOUD_EUM_LAYER     "mtg_fd%3Argb_geocolour"
+#define CLOUD_EUM_CAPS_URL \
+    "https://view.eumetsat.int/geoserver/mtg_fd/rgb_geocolour/ows?service=WMS&version=1.3.0&request=GetCapabilities"
+// The Cloud Type RGB look used before (false colour by cloud type; daytime only, all black at
+// night): swap "rgb_geocolour" for "rgb_cloudtype" in both lines above.
+#define CLOUD_EUM_CAPS_MAX_BYTES  32768   // 6-7 KB on 11-21
+// Treat the shown frame as the same view if home has moved less than this (degrees), so a
+// GPS position that jitters does not fetch the same frame again.
+#define CLOUD_SAME_VIEW_DEG       0.05
 
 // ---------- Screen geometry (AMOLED defaults; LCD 2.1 overrides below) ----------
 #if !defined(BOARD_LCD21)
