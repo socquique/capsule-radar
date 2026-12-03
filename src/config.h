@@ -52,6 +52,11 @@ static const float WEB_RANGE_KM[]   = {10.0f, 15.0f, 25.0f, 30.0f, 50.0f, 100.0f
 // Treat the shown frame as the same view if home has moved less than this (degrees), so a
 // GPS position that jitters does not fetch the same frame again.
 #define CLOUD_SAME_VIEW_DEG       0.05
+// The cloud image box around home (src/cloud_box.h): 2 deg of latitude each way (about
+// 444 km tall); the longitude span is widened by 1 / cos(latitude) so the box is the same
+// size on the ground both ways, capped near the poles where the satellite does not reach.
+#define CLOUD_BOX_HALF_LAT_DEG      2.0
+#define CLOUD_BOX_MAX_HALF_LON_DEG  6.0
 
 // ---------- Screen geometry (AMOLED defaults; LCD 2.1 overrides below) ----------
 #if !defined(BOARD_LCD21)

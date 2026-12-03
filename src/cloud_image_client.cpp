@@ -3,6 +3,7 @@
 #include "config.h"
 #include "net_fetch.h"
 #include "eum_time.h"
+#include "cloud_box.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -77,9 +78,8 @@ CloudFetchResult cloud_image_fetch(double lat, double lon) {
     if (!eum_newest(iso, sizeof(iso), &frame)) return CLOUD_FETCH_FAILED;
     if (eum_shown(frame, lat, lon)) return CLOUD_FETCH_SAME;
 
-    // A roughly 440 x 440 km aviation-context window around the configured position.
-    const double latSpan = 2.0;
-    const double lonSpan = 3.0;
+    // About 444 x 444 km around the configured position, square on the ground (cloud_box.h).
+    const CloudBox box = cloud_box::around(lat, lon);
     char stamp[32];   // the ISO time with its colons escaped for the URL
     snprintf(stamp, sizeof(stamp), "%.13s%%3A%.2s%%3A%.3s", iso, iso + 14, iso + 17);
     char url[720];
@@ -87,7 +87,7 @@ CloudFetchResult cloud_image_fetch(double lat, double lon) {
         "https://view.eumetsat.int/geoserver/wms?service=WMS&version=1.1.1&request=GetMap"
         "&layers=%s&srs=EPSG%%3A4326&bbox=%.5f%%2C%.5f%%2C%.5f%%2C%.5f&width=360&height=360"
         "&styles=&format=image%%2Fjpeg&bgcolor=0x000000&time=%s",
-        CLOUD_EUM_LAYER, lon - lonSpan, lat - latSpan, lon + lonSpan, lat + latSpan, stamp);
+        CLOUD_EUM_LAYER, box.west, box.south, box.east, box.north, stamp);
 
     uint8_t *image = nullptr; size_t imageLen = 0;
     if (!get_jpeg(url, &image, &imageLen)) {
