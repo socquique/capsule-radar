@@ -276,7 +276,8 @@ static void adsb_task(void*) {
                 } else {
                     // The frame already on screen, a blank frame or no source is an answer,
                     // not a fault: wait the full refresh rather than asking again every minute.
-                    if (cr == CLOUD_FETCH_OK) g_cloudImageDirty = true;
+                    // No source changes what the cloud view says, so it redraws too.
+                    if (cr == CLOUD_FETCH_OK || cr == CLOUD_FETCH_NO_SOURCE) g_cloudImageDirty = true;
                     nextCloudImageAt = millis() + CLOUD_IMAGE_REFRESH_MS;
                 }
             }

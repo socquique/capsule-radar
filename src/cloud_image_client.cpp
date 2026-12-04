@@ -18,6 +18,9 @@
 static uint16_t *s_dst = nullptr;
 static uint32_t s_disc = 0, s_lit = 0;   // pixels inside the round view / of those, not black
 static float s_shownGibsLit = 0;         // lit % of the last GIBS frame put on screen
+static volatile bool s_noSource = false; // no satellite we use can see home
+
+bool cloud_image_no_source(void) { return s_noSource; }
 
 static bool cloud_jpg_out(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp) {
     if (!s_dst) return false;
@@ -149,7 +152,8 @@ CloudFetchResult cloud_image_fetch(double lat, double lon) {
         Serial.printf("[clouds] source for this position: %s\n", sat_select::name(sat));
         s_lastSat = sat;
     }
-    if (sat == CLOUD_SAT_NONE) return CLOUD_FETCH_NO_SOURCE;
+    s_noSource = sat == CLOUD_SAT_NONE;
+    if (s_noSource) return CLOUD_FETCH_NO_SOURCE;
 
     // About 444 x 444 km around the configured position, square on the ground (cloud_box.h).
     const CloudBox box = cloud_box::around(lat, lon);

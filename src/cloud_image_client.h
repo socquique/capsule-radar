@@ -12,3 +12,6 @@ enum CloudFetchResult {
                             // no newer than the one on screen: ask again in a few minutes
 };
 CloudFetchResult cloud_image_fetch(double lat, double lon);
+// True after the last refresh found no satellite we use that can see home (the cloud view
+// says so instead of waiting for data that will not come).
+bool cloud_image_no_source(void);
