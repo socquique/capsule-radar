@@ -166,7 +166,7 @@ void coastline_draw(lv_draw_ctx_t *ctx, lv_color_t color, lv_opa_t opa, lv_coord
     }
 }
 
-int coastline_draw_into_image(uint16_t *img, int size, const CloudBox &box, uint16_t rgb565) {
+int coastline_draw_into_image(uint16_t *img, int size, const CloudBox &box, const coast_raster::Ink &ink) {
     if (!img || size <= 0) return 0;
     ensure_boxes();
     const coast_raster::Map m = coast_raster::map_for(box, size);
@@ -191,7 +191,7 @@ int coastline_draw_into_image(uint16_t *img, int size, const CloudBox &box, uint
             const int i1 = (i0 + COAST_CHUNK < n) ? i0 + COAST_CHUNK : n - 1;
             for (int i = i0; i < i1; ++i)
                 written += coast_raster::segment(img, m, p[i * 2] / S, p[i * 2 + 1] / S,
-                                                 p[i * 2 + 2] / S, p[i * 2 + 3] / S, rgb565);
+                                                 p[i * 2 + 2] / S, p[i * 2 + 3] / S, ink);
         }
         p += n * 2; c += nc;
     }

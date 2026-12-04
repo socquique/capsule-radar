@@ -37,10 +37,29 @@ inline bool in_view(const Map &m, int x, int y) {
     return dx * dx + dy * dy <= m.r2;
 }
 
+// Brightness 0-255 of an RGB565 pixel (integer BT.601 weights, as for the lit check).
+inline int luma(uint16_t c) {
+    const int r = ((c >> 11) & 31) * 255 / 31, g = ((c >> 5) & 63) * 255 / 63, b = (c & 31) * 255 / 31;
+    return (77 * r + 150 * g + 29 * b) >> 8;
+}
+
+// The line's two colours: light over dark ground, sea and night, dark over bright cloud,
+// where a light line would vanish. Chosen per pixel from the picture under it.
+struct Ink {
+    uint16_t light, dark;
+    int darkOver;   // brightness above which the dark colour is used
+};
+
+inline uint16_t ink_for(uint16_t under, const Ink &k) {
+    return luma(under) > k.darkOver ? k.dark : k.light;
+}
+
 // Draw one segment (degrees) one pixel wide into img (size x size RGB565). Returns the
-// number of pixels written. Segments wholly outside the image cost a few compares.
+// number of pixels written. Segments wholly outside the image cost a few compares. A pixel
+// already in either ink colour is left alone, so where segments meet the line does not
+// judge its own colour as the picture and flip.
 inline int segment(uint16_t *img, const Map &m, double lat0, double lon0, double lat1,
-                   double lon1, uint16_t colour) {
+                   double lon1, const Ink &ink) {
     double x0, y0, x1, y1;
     to_px(m, lat0, lon0, &x0, &y0);
     to_px(m, lat1, lon1, &x1, &y1);
@@ -56,7 +75,9 @@ inline int segment(uint16_t *img, const Map &m, double lat0, double lon0, double
         if (x == lastX && y == lastY) continue;
         lastX = x; lastY = y;
         if (!in_view(m, x, y)) continue;
-        img[y * m.size + x] = colour;
+        uint16_t &px = img[y * m.size + x];
+        if (px == ink.light || px == ink.dark) continue;
+        px = ink_for(px, ink);
         ++written;
     }
     return written;

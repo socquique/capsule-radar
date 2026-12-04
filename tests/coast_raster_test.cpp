@@ -14,7 +14,8 @@
 #include <vector>
 
 static const int N = 360;
-static const uint16_t INK = 0xDEDB;
+static const uint16_t INK = 0xDEDB, DARK = 0x39E7;
+static const coast_raster::Ink K = { INK, DARK, 140 };   // as config.h
 
 // The whole coastline, as coastline_draw_into_image draws it but without the box culling
 // (that only skips work; coastline.cpp needs LVGL, so it is not built here).
@@ -27,7 +28,7 @@ static int draw_all(std::vector<uint16_t> &img, const CloudBox &box) {
         const int n = COAST_POLY_LEN[poly];
         for (int i = 0; i + 1 < n; ++i)
             written += coast_raster::segment(img.data(), m, p[i * 2] / S, p[i * 2 + 1] / S,
-                                             p[i * 2 + 2] / S, p[i * 2 + 3] / S, INK);
+                                             p[i * 2 + 2] / S, p[i * 2 + 3] / S, K);
         p += n * 2;
     }
     return written;
@@ -72,7 +73,7 @@ int main(int argc, char **argv) {
         std::vector<uint16_t> img(N * N, 0);
         const CloudBox b = cloud_box::around(0.0, 0.0);              // +-2 deg square at the equator
         const coast_raster::Map m = coast_raster::map_for(b, N);
-        const int w = coast_raster::segment(img.data(), m, 1.5, -1.5, -1.5, 1.5, INK);   // a diagonal
+        const int w = coast_raster::segment(img.data(), m, 1.5, -1.5, -1.5, 1.5, K);   // a diagonal
         assert(w > 200);
         int lastX = -1, lastY = -1;
         for (int y = 0; y < N; ++y) for (int x = 0; x < N; ++x) {
@@ -87,9 +88,36 @@ int main(int argc, char **argv) {
             if (xa >= 0 && xb >= 0) assert(abs(xa - xb) <= 1);
         }
         // Wholly outside the image: nothing drawn.
-        assert(coast_raster::segment(img.data(), m, 10.0, 10.0, 11.0, 11.0, INK) == 0);
+        assert(coast_raster::segment(img.data(), m, 10.0, 10.0, 11.0, 11.0, K) == 0);
         // Corners of the square image are outside the round view.
         assert(!coast_raster::in_view(m, 0, 0) && !coast_raster::in_view(m, N - 1, N - 1));
+    }
+
+    // The ink follows the picture: light over dark, dark over bright, per pixel.
+    {
+        assert(coast_raster::luma(0x0000) == 0 && coast_raster::luma(0xFFFF) == 255);
+        assert(coast_raster::ink_for(0x0000, K) == INK && coast_raster::ink_for(0xFFFF, K) == DARK);
+        assert(coast_raster::ink_for(0x8410, K) == INK);                 // mid grey (128): light
+        assert(coast_raster::ink_for(0xC618, K) == DARK);                // light grey (198): dark
+        const CloudBox b = cloud_box::around(0.0, 0.0);
+        const coast_raster::Map m = coast_raster::map_for(b, N);
+        std::vector<uint16_t> img(N * N, 0);
+        for (int y = 0; y < N; ++y) for (int x = 0; x < N / 2; ++x) img[y * N + x] = 0xFFFF;   // left half bright
+        const int w = coast_raster::segment(img.data(), m, 0.0, -1.5, 0.0, 1.5, K);          // across both halves
+        assert(w > 200);
+        int light = 0, dark = 0;
+        for (int y = 0; y < N; ++y) for (int x = 0; x < N; ++x) {
+            const uint16_t v = img[y * N + x];
+            if (v == DARK) { assert(x < N / 2); ++dark; }
+            if (v == INK) { assert(x >= N / 2); ++light; }
+        }
+        assert(light > 100 && dark > 100 && light + dark == w);
+        // Where two segments meet on dark ground, the shared pixel stays light: the line
+        // does not read its own light ink as bright cloud.
+        std::vector<uint16_t> dk(N * N, 0);
+        coast_raster::segment(dk.data(), m, 1.0, -1.0, 0.0, 0.0, K);
+        coast_raster::segment(dk.data(), m, 0.0, 0.0, -1.0, 1.0, K);
+        for (uint16_t v : dk) assert(v != DARK);
     }
 
     // Real data, London (a neutral public box): the coast passes through known coastal points

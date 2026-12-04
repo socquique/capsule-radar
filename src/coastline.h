@@ -7,6 +7,7 @@
 #include <lvgl.h>
 #include <stdint.h>
 #include "cloud_box.h"
+#include "coast_raster.h"
 
 void coastline_project(double homeLat, double homeLon, double rangeKm,
                        float cx, float cy, float rOuterPx);
@@ -19,7 +20,7 @@ void coastline_draw(lv_draw_ctx_t *ctx, lv_color_t color, lv_opa_t opa, lv_coord
 
 // Draw the coastline one pixel wide into a size x size RGB565 satellite image that covers
 // `box` (a plain latitude / longitude grid, as EUMETSAT and NASA GIBS send it), inside the
-// round view only. Used for Meteosat frames, which EUMETSAT never draws a coastline on.
+// round view only, light or dark by the picture under it (coast_raster::Ink). Used for Meteosat frames, which EUMETSAT never draws a coastline on.
 // Safe to call from the network task while the UI projects the scope coastline. Returns the
 // number of pixels written.
-int coastline_draw_into_image(uint16_t *img, int size, const CloudBox &box, uint16_t rgb565);
+int coastline_draw_into_image(uint16_t *img, int size, const CloudBox &box, const coast_raster::Ink &ink);

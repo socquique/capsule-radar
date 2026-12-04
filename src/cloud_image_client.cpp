@@ -186,8 +186,10 @@ CloudFetchResult cloud_image_fetch(double lat, double lon) {
         // EUMETSAT never draws the coastline layer, so draw ours into the frame, after the
         // blank check (a coastline alone is about 3 % lit) and with the box it was asked for.
         const uint32_t t0 = micros();
+        static const coast_raster::Ink kCoastInk = { CLOUD_COAST_RGB565, CLOUD_COAST_DARK_RGB565,
+                                                     CLOUD_COAST_DARK_OVER };
         const int coastPx = coastline_draw_into_image(cloud_image_back_buffer(), WX_RADAR_SIZE,
-                                                      box, CLOUD_COAST_RGB565);
+                                                      box, kCoastInk);
         // Stamped with the frame's own time, not the download time.
         cloud_image_commit(frame, lat, lon, "EUMETSAT");
         log_frame("Meteosat", frame, "updated", bytes, lit);

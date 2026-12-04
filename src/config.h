@@ -97,9 +97,12 @@ static const float WEB_RANGE_KM[]   = {10.0f, 15.0f, 25.0f, 30.0f, 50.0f, 100.0f
 #define CLOUD_BOX_HALF_LAT_DEG      2.0
 #define CLOUD_BOX_MAX_HALF_LON_DEG  6.0
 // Meteosat frames get the firmware's own coastline drawn in (EUMETSAT draws only the first
-// layer of a request, so it never sends one). Light grey, one pixel wide, RGB565 as the JPEG
-// decoder stores it.
-#define CLOUD_COAST_RGB565      0xDEDB
+// layer of a request, so it never sends one). One pixel wide, RGB565 as the JPEG decoder
+// stores it: light grey, or dark grey where the picture under it is brighter than
+// CLOUD_COAST_DARK_OVER (0-255), such as daytime cloud, where light grey would not show.
+#define CLOUD_COAST_RGB565       0xDEDB
+#define CLOUD_COAST_DARK_RGB565  0x39E7
+#define CLOUD_COAST_DARK_OVER    140
 
 // ---------- Screen geometry (AMOLED defaults; LCD 2.1 overrides below) ----------
 #if !defined(BOARD_LCD21)
