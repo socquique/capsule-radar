@@ -39,10 +39,47 @@ static const float WEB_RANGE_KM[]   = {10.0f, 15.0f, 25.0f, 30.0f, 50.0f, 100.0f
 #define WEATHER_REFRESH_MS  1800000UL      // 30 minutes; forecast data changes slowly
 #define WX_RADAR_REFRESH_MS 300000UL       // RainViewer frames update about every 5 minutes
 #define CLOUD_IMAGE_REFRESH_MS 600000UL    // EUMETSAT MTG cloud imagery; cache for 10 minutes
+// Which geostationary satellite the cloud mode uses for the home position (sat_select.h).
+// Sub-satellite longitudes (degrees east) of the satellites behind each image source.
+#define CLOUD_SAT_LON_METEOSAT     0.0     // MTG-I (EUMETSAT, the current source)
+#define CLOUD_SAT_LON_GOES_EAST  -75.2
+#define CLOUD_SAT_LON_GOES_WEST -137.2
+#define CLOUD_SAT_LON_HIMAWARI   140.7
+// A satellite "sees" home when home is within this great-circle angle of the point under it.
+// 70 deg leaves the satellite about 11 deg above the horizon: the image is stretched there,
+// but still usable. Further out it is too oblique (and near 81 deg it sees nothing at all).
+#define CLOUD_SAT_MAX_VIEW_DEG    70.0
+// The global-mosaic fallback is only offered up to this latitude (no geostationary view
+// of the polar caps).
+#define CLOUD_GLOBAL_MAX_LAT      70.0
+// A frame with fewer lit (non-black) pixels than this, inside the round view, is treated as
+// blank and the last good frame stays up. Measured 11-20: a source with no data for the area
+// gives 0 % (1077-byte JPEG), a GIBS frame missing its satellite layer but still drawing the
+// coastline 2.8 %, a real night GeoColor frame ~17 %, daytime ~100 %.
+#define CLOUD_BLANK_MAX_LIT_PCT    5
+// NASA GIBS publishes geostationary frames every 10 min, about 1 h after capture (measured
+// 11-20 midday; 1 h 20 m - 1 h 40 m seen 11-19), and for a frame it does not have yet answers
+// with a coastline-only image (about 3.5 KB, treated as blank). Ask for the 10-minute frame
+// this many minutes back first, then the two older ones if that is blank or fails. A frame no
+// newer than the one already on screen is never fetched.
+#define CLOUD_GIBS_LAG_MIN         70
+#define CLOUD_GIBS_RETRY_LAG_MIN   90
+#define CLOUD_GIBS_LAST_LAG_MIN   120
+// When the newest GIBS frame is not published yet (it usually lands a few minutes later)
+// and the older ones are no newer than the frame on screen, ask again after this long
+// instead of waiting the full refresh, at most this many times in a row.
+#define CLOUD_GIBS_NOT_READY_RETRY_MS  (3UL * 60UL * 1000UL)
+#define CLOUD_GIBS_NOT_READY_TRIES     3
+// A new GIBS frame can stay only partly filled in for several minutes after it first appears
+// (seen 11-20: half the usual size, 40-48% of the round view lit where the full frame is about
+// 94%). While a retry is still allowed, a frame lit less than this fraction of the shown frame
+// counts as not ready; once the retries run out it is shown anyway, so a scene that really is
+// darker is only delayed, never refused. Dusk dims frames gradually (78-88% seen), well above it.
+#define CLOUD_GIBS_PARTIAL_RATIO       0.70f
 // EUMETSAT: the Meteosat layer, and its frame list, read before each image to ask for the
 // newest frame by its time (a request without a time returns a cached image that no longer
 // changes). GeoColour works day and night: natural colour by day, clouds over city lights at
-// night.
+// night (the same idea as the GOES GeoColor from NASA GIBS).
 #define CLOUD_EUM_LAYER     "mtg_fd%3Argb_geocolour"
 #define CLOUD_EUM_CAPS_URL \
     "https://view.eumetsat.int/geoserver/mtg_fd/rgb_geocolour/ows?service=WMS&version=1.3.0&request=GetCapabilities"
@@ -50,11 +87,13 @@ static const float WEB_RANGE_KM[]   = {10.0f, 15.0f, 25.0f, 30.0f, 50.0f, 100.0f
 // night): swap "rgb_geocolour" for "rgb_cloudtype" in both lines above.
 #define CLOUD_EUM_CAPS_MAX_BYTES  32768   // 6-7 KB on 11-21
 // Treat the shown frame as the same view if home has moved less than this (degrees), so a
-// GPS position that jitters does not fetch the same frame again.
+// GPS position that jitters does not fetch the same frame again, or let an older frame
+// replace a newer one.
 #define CLOUD_SAME_VIEW_DEG       0.05
 // The cloud image box around home (src/cloud_box.h): 2 deg of latitude each way (about
 // 444 km tall); the longitude span is widened by 1 / cos(latitude) so the box is the same
-// size on the ground both ways, capped near the poles where the satellite does not reach.
+// size on the ground both ways, capped near the poles where no source reaches anyway
+// (the widest any source needs is about 5.9 deg, at 70 deg latitude).
 #define CLOUD_BOX_HALF_LAT_DEG      2.0
 #define CLOUD_BOX_MAX_HALF_LON_DEG  6.0
 

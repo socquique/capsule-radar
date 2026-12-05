@@ -10,6 +10,7 @@ static std::mutex s_mutex;
 static uint16_t *s_front = nullptr, *s_back = nullptr;
 static uint32_t s_frameTime = 0, s_version = 0;
 static double s_lat = 0, s_lon = 0;
+static const char *s_credit = "EUMETSAT";
 
 static uint16_t *alloc_pixels(void) {
     const size_t bytes = WX_RADAR_SIZE * WX_RADAR_SIZE * sizeof(uint16_t);
@@ -31,11 +32,17 @@ void cloud_image_begin(void) {
 
 uint16_t *cloud_image_back_buffer(void) { return s_back; }
 
-void cloud_image_commit(uint32_t frameTime, double lat, double lon) {
+void cloud_image_commit(uint32_t frameTime, double lat, double lon, const char *credit) {
     if (!s_front || !s_back) return;
     std::lock_guard<std::mutex> lock(s_mutex);
     uint16_t *old = s_front; s_front = s_back; s_back = old;
     s_frameTime = frameTime; s_lat = lat; s_lon = lon; ++s_version;
+    s_credit = credit ? credit : "";
+}
+
+const char *cloud_image_credit(void) {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    return s_credit;
 }
 
 bool cloud_image_front(const uint16_t **pixels, uint32_t *frameTime,
