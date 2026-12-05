@@ -685,6 +685,22 @@ static void build_stats(void) {
     lv_label_set_text(s_statsLbl, st);
 }
 
+// The radar / clouds footer lines sit on a dark backdrop. Size each to its text (plus its
+// padding), so the backdrop no longer blacks out the whole width of the scope. Capped at the
+// 360 px the line had before, about the screen's width inside the ring at the wind line's
+// height; today's texts stay well under it. (LVGL 8.4 does not wrap a content-width label at
+// its max width, so the width is set here.)
+static void fit_band(lv_obj_t *l) {
+    const char *t = lv_label_get_text(l);
+    if (!t || !*t) { lv_obj_set_width(l, 0); return; }   // no text: no backdrop either
+    lv_point_t sz;
+    lv_txt_get_size(&sz, t, lv_obj_get_style_text_font(l, LV_PART_MAIN),
+                    lv_obj_get_style_text_letter_space(l, LV_PART_MAIN),
+                    lv_obj_get_style_text_line_space(l, LV_PART_MAIN), LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    const lv_coord_t pad = lv_obj_get_style_pad_left(l, LV_PART_MAIN) + lv_obj_get_style_pad_right(l, LV_PART_MAIN);
+    lv_obj_set_width(l, LV_MIN(sz.x + pad + 2, 360));   // +2: rounding in the glyph widths
+}
+
 static void build_weather(void) {
     if (!s_weatherNow || !s_weatherMeta || !s_weatherDays || !s_wxFooter) return;
     WeatherSnapshot w;
@@ -692,6 +708,7 @@ static void build_weather(void) {
         lv_label_set_text(s_weatherNow, "Forecast unavailable");
         lv_label_set_text(s_weatherMeta, "Waiting for WiFi data...");
         lv_label_set_text(s_wxFooter, "WEATHER DATA PENDING");
+        fit_band(s_wxFooter);
         lv_label_set_text(s_weatherDays, "");
     } else {
         char now[96];
@@ -708,10 +725,12 @@ static void build_weather(void) {
         snprintf(footer, sizeof(footer), "%.0f %s   %s", weather_temp(w.tempC),
                  weather_temp_unit(), weather_condition(w.code));
         lv_label_set_text(s_wxFooter, footer);
+        fit_band(s_wxFooter);
         char wxmeta[96];
         snprintf(wxmeta, sizeof(wxmeta), "WIND %s %.0f %s   HUM %d%%",
                  cardinal((float)w.windDeg), weather_wind(w.windKmh), weather_wind_unit(), w.humidity);
         lv_label_set_text(s_wxMeta, wxmeta);
+        fit_band(s_wxMeta);
 
         char current[24];
         snprintf(current, sizeof(current), "%.0f %s", weather_temp(w.tempC), weather_temp_unit());
@@ -932,6 +951,10 @@ static lv_obj_t *make_tile_title(lv_obj_t *tile, const char *txt) {
 // 462 px square through two circle masks: ~20 ms per full repaint on the device, on every frame
 // of a page swipe. Only the ring's edges need a per-pixel distance here. The list keeps the
 // radius and clip_corner, so its rows stay inside the circle.
+// On LV_EVENT_DRAW_POST (the weather panel only) it draws the ring's edge pixels again, after
+// the children: the 360 px square radar / cloud canvas reaches past the ring at the four
+// diagonals (its corners are about 255 px from the centre, the ring about 230), so its black
+// corners would otherwise paint over the ring there.
 static void round_panel_cb(lv_event_t *e) {
     lv_obj_t *obj = lv_event_get_target(e);
     const lv_area_t &a = obj->coords;
@@ -941,6 +964,7 @@ static void round_panel_cb(lv_event_t *e) {
             info->res = _lv_area_is_in(info->area, &a, 0) ? LV_COVER_RES_COVER : LV_COVER_RES_NOT_COVER;
         return;
     }
+    const bool ringOnly = lv_event_get_code(e) == LV_EVENT_DRAW_POST;
     lv_draw_ctx_t *d = lv_event_get_draw_ctx(e);
     lv_area_t clip;
     if (!_lv_area_intersect(&clip, &a, d->clip_area)) return;
@@ -965,11 +989,11 @@ static void round_panel_cb(lv_event_t *e) {
             lv_color_t *px = row + (x - d->buf_area->x1);
             if (x < aL || x > aR) {                                // outside the circle
                 const int e = x < aL ? LV_MIN(aL - 1, clip.x2) : clip.x2;
-                lv_color_fill(px, black, (uint32_t)(e - x + 1));
+                if (!ringOnly) lv_color_fill(px, black, (uint32_t)(e - x + 1));
                 x = e + 1;
             } else if (x >= pL && x <= pR) {                       // inside the ring's inner edge
                 const int e = LV_MIN(pR, clip.x2);
-                lv_color_fill(px, disc, (uint32_t)(e - x + 1));
+                if (!ringOnly) lv_color_fill(px, disc, (uint32_t)(e - x + 1));
                 x = e + 1;
             } else {                                               // on the ring's edges
                 const float dx = (float)x - cx, dist = sqrtf(dx * dx + dy2);
@@ -1392,6 +1416,7 @@ void ui_create(void) {
     lv_obj_add_flag(wp, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(wp, weather_mode_cb, LV_EVENT_CLICKED, nullptr);
     lv_obj_set_style_bg_color(wp, lv_color_black(), 0); // hide square radar-tile bounds on AMOLED
+    lv_obj_add_event_cb(wp, round_panel_cb, LV_EVENT_DRAW_POST, nullptr);   // ring over the canvas corners
     s_weatherTitle = make_tile_title(wp, "WX RADAR");
     lv_obj_set_style_bg_color(s_weatherTitle, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(s_weatherTitle, 170, 0);
@@ -1484,7 +1509,7 @@ void ui_create(void) {
     lv_obj_align(s_wxRange, LV_ALIGN_TOP_MID, 128, 225);
 
     s_wxFooter = lv_label_create(wp);
-    lv_obj_set_width(s_wxFooter, 360);
+    lv_obj_set_width(s_wxFooter, 360);                          // fit_band() narrows it to its text
     lv_obj_set_style_text_font(s_wxFooter, F16(), 0);
     lv_obj_set_style_text_color(s_wxFooter, UI_INK, 0);
     lv_obj_set_style_text_align(s_wxFooter, LV_TEXT_ALIGN_CENTER, 0);
@@ -1494,8 +1519,9 @@ void ui_create(void) {
     lv_obj_set_style_bg_opa(s_wxFooter, 185, 0);
     lv_obj_set_style_pad_hor(s_wxFooter, 8, 0);
     lv_obj_set_style_radius(s_wxFooter, 7, 0);
+    fit_band(s_wxFooter);
     s_wxMeta = lv_label_create(wp);
-    lv_obj_set_width(s_wxMeta, 360);
+    lv_obj_set_width(s_wxMeta, 360);                          // fit_band() narrows it to its text
     lv_obj_set_style_text_font(s_wxMeta, F14(), 0);
     lv_obj_set_style_text_color(s_wxMeta, UI_SOFT, 0);
     lv_obj_set_style_text_align(s_wxMeta, LV_TEXT_ALIGN_CENTER, 0);
@@ -1505,6 +1531,7 @@ void ui_create(void) {
     lv_obj_set_style_bg_opa(s_wxMeta, 185, 0);
     lv_obj_set_style_pad_hor(s_wxMeta, 8, 0);
     lv_obj_set_style_radius(s_wxMeta, 7, 0);
+    fit_band(s_wxMeta);
     s_wxAttrib = lv_label_create(wp);
     lv_obj_set_style_text_font(s_wxAttrib, F12(), 0);
     lv_obj_set_style_text_color(s_wxAttrib, UI_DIM, 0);
