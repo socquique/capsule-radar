@@ -267,12 +267,15 @@ static void adsb_task(void*) {
             }
             if ((int32_t)(nowMs - nextCloudImageAt) >= 0) {
                 Serial.println("[clouds] fetching EUMETSAT frame...");
-                if (cloud_image_fetch(g_settings.homeLat, g_settings.homeLon)) {
-                    g_cloudImageDirty = true;
-                    nextCloudImageAt = millis() + CLOUD_IMAGE_REFRESH_MS;
-                } else {
+                const CloudFetchResult cr = cloud_image_fetch(g_settings.homeLat, g_settings.homeLon);
+                if (cr == CLOUD_FETCH_FAILED) {
                     nextCloudImageAt = millis() + 60000UL;
                     Serial.println("[clouds] fetch failed; retrying in 60s");
+                } else {
+                    // The frame already on screen is an answer, not a fault: wait the full
+                    // refresh rather than asking again every minute.
+                    if (cr == CLOUD_FETCH_OK) g_cloudImageDirty = true;
+                    nextCloudImageAt = millis() + CLOUD_IMAGE_REFRESH_MS;
                 }
             }
             // Then the on-demand lookups for the selected aircraft. Their timeouts are kept

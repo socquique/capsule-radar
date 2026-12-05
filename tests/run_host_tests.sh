@@ -41,6 +41,8 @@ run feed_watchdog -Isrc tests/feed_watchdog_test.cpp
 run clock_face -Isrc tests/clock_face_test.cpp
 run text_ascii -Isrc tests/text_ascii_test.cpp
 run alert_memory -Isrc tests/alert_memory_test.cpp
+run eum_time -Isrc tests/eum_time_test.cpp
+run cloud_box -Isrc tests/cloud_box_test.cpp
 
 if [ -d "$AJ" ]; then
     run adsb_json_stream -Itests/stubs -I"$AJ" \
