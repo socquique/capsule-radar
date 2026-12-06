@@ -20,6 +20,7 @@
 #include "weather.h"
 #include "wx_radar.h"
 #include "cloud_image.h"
+#include "cloud_image_client.h"
 #include "aircraft.h"
 #include <vector>
 #include <cmath>
@@ -27,6 +28,10 @@
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
+
+// cloud_image_client.cpp (the network fetch) is not in the native env; the sim never
+// lacks a satellite source.
+bool cloud_image_no_source(void) { return false; }
 
 #define SIM_W SCREEN_W   // 466
 #define SIM_H SCREEN_H   // 466
