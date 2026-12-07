@@ -7,6 +7,7 @@
 #include "weather.h"
 #include "wx_radar.h"
 #include "cloud_image.h"
+#include "cloud_image_client.h"
 #include "airports.h"
 #include "config.h"
 #include <lvgl.h>
@@ -786,8 +787,10 @@ static void build_weather(void) {
     const bool cloudMode = s_weatherMode == WEATHER_CLOUDS;
     const bool forecastMode = s_weatherMode == WEATHER_FORECAST;
     bool haveImage = false;
+    // No satellite we use can see home: say so rather than wait for data that will not come.
+    const bool noSatellite = cloudMode && cloud_image_no_source();
     if (cloudMode)
-        haveImage = cloud_image_front(&cloudPixels, &frameTime, &rlat, &rlon, &version);
+        haveImage = !noSatellite && cloud_image_front(&cloudPixels, &frameTime, &rlat, &rlon, &version);
     else
         haveImage = wx_radar_front(&radarPixels, &frameTime, &rlat, &rlon, &version);
     const uint16_t *pixels = cloudMode ? cloudPixels : radarPixels;
@@ -806,13 +809,16 @@ static void build_weather(void) {
         time_t ft = (time_t)frameTime; struct tm ti;
         if (frameTime && localtime_r(&ft, &ti)) snprintf(stamp, sizeof(stamp), "%02d:%02d", ti.tm_hour, ti.tm_min);
         char attr[64];
-        snprintf(attr, sizeof(attr), cloudMode ? "SAT %s  |  EUMETSAT" : "RADAR %s  |  RAINVIEWER", stamp);
+        if (cloudMode) snprintf(attr, sizeof(attr), "SAT %s  |  %s", stamp, cloud_image_credit());
+        else snprintf(attr, sizeof(attr), "RADAR %s  |  RAINVIEWER", stamp);
         lv_label_set_text(s_wxAttrib, attr);
     } else {
         if (s_wxCanvas) lv_obj_add_flag(s_wxCanvas, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(s_wxStatus, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(s_wxAirport, "RADAR CENTRE");
-        lv_label_set_text(s_wxAttrib, cloudMode ? "WAITING FOR SATELLITE DATA" : "WAITING FOR RADAR DATA");
+        lv_label_set_text(s_wxStatus, noSatellite ? "NO SATELLITE\nCOVERAGE HERE" : "ACQUIRING WX RADAR...");
+        lv_label_set_text(s_wxAttrib, noSatellite ? "SAT  |  NO COVERAGE"
+                                      : cloudMode ? "WAITING FOR SATELLITE DATA" : "WAITING FOR RADAR DATA");
     }
 
     lv_obj_t *forecastObjs[] = {
@@ -1481,6 +1487,7 @@ void ui_create(void) {
     s_wxStatus = lv_label_create(wp);
     lv_obj_set_style_text_font(s_wxStatus, F14(), 0);
     lv_obj_set_style_text_color(s_wxStatus, UI_DIM, 0);
+    lv_obj_set_style_text_align(s_wxStatus, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(s_wxStatus, "ACQUIRING WX RADAR...");
     lv_obj_align(s_wxStatus, LV_ALIGN_TOP_MID, 0, 222);
 
