@@ -31,6 +31,9 @@
 #include "rtc_pcf85063.h"            // PCF85063 RTC (offline clock + date)
 #include "audio.h"                   // ES8311 alert pings
 #include "alert_cue.h"               // one alert sound per poll (CuePick)
+#include "watch_list.h"              // proximity watch list (callsigns)
+#define WL_STR2(x) #x
+#define WL_STR(x) WL_STR2(x)          // WATCH_LIST_MAX_CHARS as text, for the page's maxlength
 #include "alert_memory.h"            // which aircraft the alerts have seen, and when
 #include <string>
 #include <WiFiManager.h>             // captive portal
@@ -69,6 +72,7 @@ static int                   g_volume = 60;                          // alert vo
 static bool                  g_muted  = false;                       // mute alert pings
 static int                   g_alertMode = 2;                        // 0=off 1=emergencies 2=new+emergencies 3=military+emergencies (web/NVS)
 static float                 g_proximityKm = 0.0f;                   // proximity alert radius, km (0=off) (web/NVS)
+static char                  g_watchList[WATCH_LIST_MAX_CHARS + 1] = ""; // proximity only for these (empty = all) (web/NVS)
 static uint32_t              g_idleDimMs = IDLE_DIM_MS;              // dim after this idle time (0 = never)
 static bool                  g_fdSleep = true;                       // face-down sleep (screen off) on/off (web/NVS)
 static bool                  g_clockOn = true;                       // idle clock instead of the idle dim (web/NVS)
@@ -431,6 +435,8 @@ static void loadSettings() {
     g_muted            = p.getBool("mute", false);
     g_alertMode        = constrain(p.getInt("alertmode", 2), 0, 3);
     g_proximityKm      = p.getFloat("proxkm", 0.0f);
+    if (p.isKey("watchlist"))   // absent until a list is saved (getString would log an error)
+        watchListClean(p.getString("watchlist", "").c_str(), g_watchList, sizeof g_watchList);
     g_useGps           = p.getBool("usegps", false);
     g_trailLen         = p.getInt("traillen", 2);
     g_maxAc            = p.getInt("maxac", 20);
@@ -458,7 +464,8 @@ void *alert_memory_calloc(size_t n, size_t size) {
 // Audio alerts. g_alertMode (values kept stable for NVS; the web list shows them in a
 // different order): 0 = off, 1 = emergency squawks only, 3 = new military aircraft +
 // emergencies, 2 = new aircraft + emergencies (military included).
-// g_proximityKm > 0 also pings (once) when any aircraft crosses into that radius.
+// g_proximityKm > 0 also pings (once) when an aircraft crosses into that radius: any aircraft,
+// or, when the watch list holds entries, only one whose callsign is on it.
 // "New" means not in range during the last ALERT_FORGET_MS (and "crosses into the radius"
 // likewise): an aircraft that drops out of the feed for a poll or two, such as a low
 // helicopter or one flying along the range edge, would otherwise ping every time it came back.
@@ -494,9 +501,13 @@ static void checkAudioEvents() {
             squawked.touch(id, nowMs);
         }
 
-        // proximity: fire once, when an aircraft first crosses into the radius (any drawn aircraft)
+        // proximity: fire once, when an aircraft first crosses into the radius (any drawn aircraft,
+        // or only a watched one). Every aircraft inside is remembered, watched or not, so adding
+        // one to the list later doesn't ping while it is already inside.
         if (g_proximityKm > 0.0f && d <= g_proximityKm) {
-            if (!first && !seenProx.recent(id, nowMs, ALERT_FORGET_MS)) pick.offer(AUDIO_ALERT);
+            if (!first && !seenProx.recent(id, nowMs, ALERT_FORGET_MS) &&
+                watchListMatches(g_watchList, ac.flight.c_str()))
+                pick.offer(AUDIO_ALERT);
             seenProx.touch(id, nowMs);
         }
 
@@ -867,6 +878,11 @@ static void handleRoot() {
         "<label><input type=checkbox class=ck %s onchange='m(this.checked)'>Mute alerts</label>"
         "<label>Alert on</label><select onchange='al(this.value)'>%s</select>"
         "<label>Proximity alert</label><select onchange='px(this.value)'>%s</select>"
+        "<div id=wl style='%smargin:6px 0 0 4px;padding-left:10px;border-left:2px solid #2a4a39'>"
+        "<label style='margin-top:4px'>Proximity alert only for (optional)</label>"
+        "<input id=wli maxlength=" WL_STR(WATCH_LIST_MAX_CHARS) " value='%s' placeholder='e.g. UAL*, N45091, G-ARZB' onchange='wl(this.value)'>"
+        "<div style='font-size:12px;opacity:.6;margin:4px 0 0'>Limits the proximity alert to these callsigns, as the radar labels show them, "
+        "separated by commas or spaces; * stands for any letters or digits (UAL*, N45*). Leave blank for every aircraft.</div></div>"
         "<button type=button class=sec onclick='t()'>Test ping</button></div>"
         "<div class=card><div class=t>Network</div>"
         "<p style='color:#9affc8;font-size:13px;margin:0 0 4px'>Forget the saved WiFi and reopen the setup portal.</p>"
@@ -908,7 +924,9 @@ static void handleRoot() {
         "function u(v){G('/units?v='+v+'&save=1')}"
         "function tu(v){G('/tempu?v='+v+'&save=1')}"
         "function al(v){G('/alerts?mode='+v+'&save=1')}"
-        "function px(v){G('/alerts?prox='+v+'&save=1')}"
+        "function px(v){G('/alerts?prox='+v+'&save=1');document.getElementById('wl').style.display=+v?'':'none'}"
+        "function wl(v){fetch('/alerts?watch='+encodeURIComponent(v)+'&save=1',{headers:{'" WEB_PAGE_HDR "':'1'}})"
+        ".then(function(r){return r.text()}).then(function(t){document.getElementById('wli').value=t}).catch(function(){})}"
         "function gp(c){G('/gps?v='+(c?1:0)+'&save=1')}"
         "function cl(c){G('/clock?v='+(c?1:0)+'&save=1')}"
         // auto-pick the visitor's time zone from their browser clock (only if they haven't set one)
@@ -925,6 +943,7 @@ static void handleRoot() {
         g_showAirports ? "checked" : "", g_hideGround ? "checked" : "", maopts.c_str(), mbopts.c_str(), g_milOnly ? "checked" : "",
         tlopts.c_str(), mxopts.c_str(), g_bigText ? "checked" : "", g_rotation, uopts.c_str(), tuopts.c_str(),
         g_volume, g_muted ? "checked" : "", aopts.c_str(), popts.c_str(),
+        g_proximityKm > 0.0f ? "" : "display:none;", g_watchList,
         g_settings.homeLat, g_settings.homeLon, (g_tz == TZ_STR ? 0 : 1));
     if (len >= (int)BUFSZ)   // truncated page = broken <script>; make it loud, not silent
         Serial.printf("[web] config page truncated: %d bytes > %u buffer\n", len, (unsigned)BUFSZ);
@@ -1049,14 +1068,17 @@ static void handleAlerts() {   // what triggers the alert sound (live)
         g_requeryKm = queryRadiusKm();                 // the query must cover the new alert circle
         g_requery = true;
     }
+    if (g_web.hasArg("watch"))   // tidied before it is kept, so it is safe to put back into the page
+        watchListClean(g_web.arg("watch").c_str(), g_watchList, sizeof g_watchList);
     if (g_web.hasArg("save")) {
         Preferences p;
         p.begin("capsuleradar", false);
         p.putInt("alertmode", g_alertMode);
         p.putFloat("proxkm", g_proximityKm);
+        if (g_web.hasArg("watch")) p.putString("watchlist", g_watchList);
         p.end();
     }
-    g_web.send(200, "text/plain", "ok");
+    g_web.send(200, "text/plain", g_web.hasArg("watch") ? g_watchList : "ok");   // the page shows the tidied list
 }
 
 static void handleIdle() {   // idle auto-dim timeout (seconds; 0 = never)
