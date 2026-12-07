@@ -534,6 +534,16 @@ static float queryRadiusKm() {
     return constrain(km, ADSB_QUERY_MIN_KM, ADSB_QUERY_MAX_KM);
 }
 
+// Move the radar centre (GPS fix, or back to the saved location when GPS is turned off). The
+// radar re-projects the coastline and airports by itself; adsb_task re-queries the new area,
+// so set the radius too (same formula as boot/zoom), or it would re-begin with a stale/zero
+// g_requeryKm and fetch 0 aircraft. RAM only: the saved location is never overwritten.
+static void setCentre(double lat, double lon) {
+    g_settings.homeLat = lat; g_settings.homeLon = lon;
+    g_requeryKm = queryRadiusKm();
+    g_requery = true;
+}
+
 // Double-tap zoom: change the display range, persist it, and ask adsb_task to
 // re-query at a matching radius (safely, on its own core). Re-render immediately.
 static void onRangeChange(float km) {
@@ -809,7 +819,8 @@ static void handleRoot() {
         gpsRow += g_useGps ? "checked" : "";
         gpsRow += " onchange='gp(this.checked)'>Use GPS for location *</label>";
         gpsRow += "<div style='font-size:12px;opacity:.6;margin:-2px 0 6px'>"
-                  "When on, the location above is used until the GPS gets a fix, then it takes over.<br>"
+                  "When on, the location above is used until the GPS gets a fix, then it takes over. "
+                  "Turning it off goes back to the saved location.<br>"
                   "* Applies immediately; Save &amp; restart not needed.</div>";
     }
     // 16 KB: the page outgrew 10 KB (~10.3 KB with the GPS row), and snprintf silently cut
@@ -1314,13 +1325,22 @@ static void handleRotate() {   // arbitrary clockwise display rotation, applied 
 static void handleGps() {   // auto-set the centre point from the LC76G GPS (-G variant)
     if (refuseUnlessPageFetch()) return;
     if (g_web.hasArg("v")) {
+        const bool wasOn = g_useGps;
         g_useGps = g_web.arg("v").toInt() != 0;
-        if (g_web.hasArg("save")) {
-            Preferences p;
-            p.begin("capsuleradar", false);
-            p.putBool("usegps", g_useGps);
-            p.end();
+        Preferences p;
+        p.begin("capsuleradar", !g_web.hasArg("save"));
+        if (g_web.hasArg("save")) p.putBool("usegps", g_useGps);
+        // Turned off: go back to the saved location now (a GPS fix may have moved the centre),
+        // rather than keeping the last fix until a restart.
+        if (wasOn && !g_useGps) {
+            const double lat = p.getDouble("homeLat", HOME_LAT_DEFAULT);
+            const double lon = p.getDouble("homeLon", HOME_LON_DEFAULT);
+            if (lat != g_settings.homeLat || lon != g_settings.homeLon) {
+                setCentre(lat, lon);
+                Serial.println("[gps] off: back to the saved location");
+            }
         }
+        p.end();
     }
     g_web.send(200, "text/plain", "ok");
 }
@@ -1790,11 +1810,7 @@ static void loop_pass() {
             double glat, glon;
             if (gps_location(&glat, &glon) &&
                 geo::haversineKm(g_settings.homeLat, g_settings.homeLon, glat, glon) > 1.0) {
-                g_settings.homeLat = glat; g_settings.homeLon = glon;   // radar/coastline recenter
-                // re-query the new area — set the radius too (same formula as boot/zoom), or
-                // adsb_task would re-begin with a stale/zero g_requeryKm and fetch 0 aircraft.
-                g_requeryKm = queryRadiusKm();
-                g_requery = true;                                       // adsb_task re-queries the new area
+                setCentre(glat, glon);
                 Serial.printf("[gps] re-centred to %.4f, %.4f\n", glat, glon);
             }
         }
