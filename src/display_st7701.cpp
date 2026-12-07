@@ -1024,6 +1024,8 @@ float sweepAngleDeg() { return (float)(s_swPhase >> 8) * (360.0f / (float)ANG_UN
 
 uint32_t inactiveMs() { return s_ready ? lv_disp_get_inactive_time(NULL) : 0; }
 
+void setTouchWakeOnly(bool on) { s_touchQueue.setWakeOnly(on); }   // as display.cpp
+
 } // namespace display
 
 #endif  // BOARD_LCD21

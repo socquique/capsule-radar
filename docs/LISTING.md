@@ -73,7 +73,7 @@ engraved logo. No soldering — the Waveshare board carries all the electronics.
   even before/without Wi-Fi; it re-syncs from the internet (NTP) when online.
 
 **Smart dimming**
-- **Idle auto-dim** after a configurable time with no touch.
+- **Idle auto-dim** after a configurable time with no touch; the touch that wakes it only wakes it.
 - **Face-down sleep**: flip the device over to turn the screen off (motion sensor).
 
 **Configuration & updates**

@@ -15,11 +15,16 @@ void loop();
 
 // 0..255 panel brightness (CO5300 command 0x51). 0 = dark (face-down sleep): a touch then
 // only wakes the screen, and a press that starts while it is dark never reaches LVGL, up to
-// its lift (TouchQueue::setWakeOnly).
+// its lift (TouchQueue::setWakeOnly). Any other value turns that off: see setTouchWakeOnly.
 void setBrightness(uint8_t v);
 
 // ms since the last touch (LVGL inactivity timer) — for idle auto-dim.
 uint32_t inactiveMs();
+
+// Wake-only touch as at brightness 0, for a lit but dimmed screen (the idle dim): a tap or
+// swipe meant to wake the radar can't also change the screen. Call it after setBrightness(),
+// which sets wake-only from the brightness alone.
+void setTouchWakeOnly(bool on);
 
 // Rotate the whole UI clockwise by an arbitrary number of degrees (normalized to
 // 0..359), e.g. to compensate for any enclosure/mounting angle. Cardinal rotations
