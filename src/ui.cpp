@@ -11,6 +11,7 @@
 #include "airports.h"
 #include "config.h"
 #include <lvgl.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -799,10 +800,20 @@ static void build_weather(void) {
         lv_obj_clear_flag(s_wxCanvas, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_wxStatus, LV_OBJ_FLAG_HIDDEN);
         lv_obj_invalidate(s_wxCanvas);
-        char iata[4]; float d = 0, b = 0;
-        if (airports_nearest_iata(rlat, rlon, 200.0f, iata, &d, &b)) {
+        // The nearest-airport search walks every airport in double precision (about 350 ms on
+        // the S3), and the image centre is home, so it rarely moves: search again only when it does.
+        static double s_aptLat = NAN, s_aptLon = NAN;
+        static bool s_aptFound = false;
+        static char s_aptIata[4];
+        static float s_aptKm = 0, s_aptBrg = 0;
+        if (rlat != s_aptLat || rlon != s_aptLon) {
+            s_aptLat = rlat; s_aptLon = rlon;
+            s_aptFound = airports_nearest_iata(rlat, rlon, 200.0f, s_aptIata, &s_aptKm, &s_aptBrg);
+        }
+        if (s_aptFound) {
             char apt[64];
-            snprintf(apt, sizeof(apt), "O  %s   %.0f %s %s", iata, dist_val(d), dist_unit(), cardinal(b));
+            snprintf(apt, sizeof(apt), "O  %s   %.0f %s %s", s_aptIata, dist_val(s_aptKm), dist_unit(),
+                     cardinal(s_aptBrg));
             lv_label_set_text(s_wxAirport, apt);
         } else lv_label_set_text(s_wxAirport, "RADAR CENTRE");
         char stamp[6] = "--:--";
