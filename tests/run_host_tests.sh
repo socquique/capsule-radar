@@ -35,6 +35,7 @@ fi
 run touch_queue -Isrc tests/touch_queue_test.cpp
 run snapshot_gate -Isrc tests/snapshot_gate_test.cpp
 run alert_cue -Isrc tests/alert_cue_test.cpp
+run watch_list -Isrc tests/watch_list_test.cpp
 run web_input -Isrc tests/web_input_test.cpp
 run adsb_pacing -Isrc tests/adsb_pacing_test.cpp
 run feed_watchdog -Isrc tests/feed_watchdog_test.cpp
