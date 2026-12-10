@@ -583,12 +583,15 @@ static void rtc_seed_clock() {
 // Brightness: face-down sleep wins (screen off), then the idle clock, then the idle dim.
 // The clock ramps the panel from the day brightness to clockB along with its animation,
 // so the loop calls this on every pass; the panel is written only when the value changes.
+// While the screen is off or idle-dimmed, a touch only wakes it (the clock takes its own
+// wake touch, so it is left out).
 static bool g_asleep    = false;   // face-down
 static bool g_idle      = false;   // no touch for a while
 static bool g_clockHold = false;   // idle with the clock on, but an emergency in range keeps the radar up
 static void applyBrightness() {
     const int day = g_brightnessDay;
     int b = day;
+    bool wakeOnly = false;
     // p is 0 on the pass that starts the clock (and a full LVGL repaint follows it), so test
     // clockRequested() too: falling through to the idle dim there would blink the panel.
     const float p = radar::clockProgress();
@@ -597,10 +600,12 @@ static void applyBrightness() {
         b = day + (int)lroundf((float)(clockB - day) * p);
     } else if (g_idle && !g_clockHold) {
         b = min(day, BRIGHTNESS_IDLE);                           // idle only dims down
+        wakeOnly = b < day;                                      // dimmed: a touch only wakes it
     }
-    if (g_asleep) b = 0;                                         // face-down -> screen off
-    static int shown = -1;
-    if (b != shown) { shown = b; display::setBrightness((uint8_t)b); }
+    if (g_asleep) { b = 0; wakeOnly = true; }                    // face-down -> screen off
+    static int shown = -1, wakeShown = -1;
+    if (b != shown) { shown = b; display::setBrightness((uint8_t)b); wakeShown = -1; }   // resets wake-only
+    if ((int)wakeOnly != wakeShown) { wakeShown = wakeOnly; display::setTouchWakeOnly(wakeOnly); }
 }
 
 // ----------------------------- configuration web --------------------------------
@@ -857,7 +862,7 @@ static void handleRoot() {
         "<label>Brightness</label>"
         "<input type=range min=5 max=255 value='%d' oninput='b(this.value,0)' onchange='b(this.value,1)'>"
         "<label>Clock or dim after</label><select onchange='d(this.value)'>%s</select>"
-        "<label><input type=checkbox class=ck %s onchange='cl(this.checked)'>Show a clock instead of dimming</label>"
+        "<label><input type=checkbox class=ck %s onchange='cl(this.checked)'>Show a clock instead of dimming (radar screen)</label>"
         "<label><input type=checkbox class=ck %s onchange='fd(this.checked)'>Screen off when placed face-down</label>"
         "<label><input type=checkbox class=ck %s onchange='sw(this.checked)'>Show radar sweep</label>"
         "<label><input type=checkbox class=ck %s onchange='ap(this.checked)'>Show airports</label>"

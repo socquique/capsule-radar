@@ -928,6 +928,8 @@ uint16_t rotation() { return s_rot; }
 
 uint32_t inactiveMs() { return lv_disp_get_inactive_time(NULL); }
 
+void setTouchWakeOnly(bool on) { s_touchQ.setWakeOnly(on); }
+
 } // namespace display
 
 #endif  // !BOARD_LCD21

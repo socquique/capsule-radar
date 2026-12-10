@@ -911,8 +911,11 @@ static void clock_catcher_release_cb(lv_event_t *e) {
 }
 
 // Sweep compositor hooks (polled by display.cpp every loop pass).
+// The tileview makes the radar the active tile as soon as a slide to it starts (a list row
+// tap), so also wait for the slide to end: lv_obj_is_scrolling() sees finger scrolls only.
 bool ui_sweep_visible(void) {
-    return s_tv && lv_tileview_get_tile_act(s_tv) == s_tileRadar && !lv_obj_is_scrolling(s_tv);
+    return s_tv && lv_tileview_get_tile_act(s_tv) == s_tileRadar && !lv_obj_is_scrolling(s_tv) &&
+           !lv_anim_get(s_tv, nullptr);
 }
 
 int ui_sweep_masks(int16_t out[][5], int max) {
