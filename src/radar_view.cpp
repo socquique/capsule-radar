@@ -276,7 +276,11 @@ static void cache_bg_fill(lv_draw_ctx_t *d, const lv_area_t *clip) {
         bg.bg_grad.stops[0].color = ORB_BG_TOP;
         bg.bg_grad.stops[1].color = ORB_BG_BOT;
         bg.bg_opa = s_dimOpa;
-        lv_draw_rect(d, &bg, clip);
+        // The gradient spans the whole screen; the draw context clips it to `clip`. Drawn over
+        // `clip` itself, a small re-rendered box (added or pruned flow) would get the whole
+        // top-to-bottom gradient squeezed into it and show as a darker square.
+        static const lv_area_t full = { 0, 0, SCREEN_W - 1, SCREEN_H - 1 };
+        lv_draw_rect(d, &bg, &full);
     }
 }
 
