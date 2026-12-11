@@ -136,7 +136,7 @@ Open source (firmware + simulator + web flasher):
 
 ## Credits & data
 - Aircraft data: **airplanes.live** (free, **non-commercial / educational** use) ·
-  routes: **adsbdb.com**. Please keep request rates gentle.
+  routes: **adsb.im**. Please keep request rates gentle.
 - Hardware: Waveshare ESP32-S3-Touch-AMOLED-1.75.
 - Firmware: source-available, non-commercial (PolyForm Noncommercial 1.0.0, see the repo).
 

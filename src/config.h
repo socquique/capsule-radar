@@ -201,6 +201,22 @@ static const float WEB_RANGE_KM[]   = {10.0f, 15.0f, 25.0f, 30.0f, 50.0f, 100.0f
 #define ADSB_HTTPS_INSECURE 1               // 1 = setInsecure() (hobby). 0 = use pinned root CA.
 #define TLS_HANDSHAKE_S     10              // TLS handshake timeout for every HTTPS client, seconds (core default is 120)
 #define ADSB_MAX_AIRCRAFT   60              // hard cap parsed per poll (protect RAM in busy areas)
+// Flight routes for the detail card (route_client.cpp, route_leg.h). adsb.im's routeset API
+// answers with the flight number's stop list and airport positions; route_pick_leg() then
+// keeps only the leg that fits the aircraft's own position, and a route with no such leg is
+// not shown. adsb.im's terms: non-commercial, a User-Agent with a contact (ADSB_USER_AGENT
+// names the repo), plain HTTP (HTTPS gets a 403), and callsigns grouped for at least 30 s
+// before each routeset POST. Plain HTTP also skips a TLS handshake on the feed task.
+#define ROUTE_API_URL         "http://adsb.im/api/0/routeset"
+#define ROUTE_MIN_GAP_MS      30000UL   // routeset POSTs at least this far apart (adsb.im's terms)
+#define ROUTE_MAX_STOPS       6         // airports kept from one route (multi-stop flight numbers)
+#define ROUTE_GROUND_KM       10.0      // on the ground: within this of the airport it is at
+#define ROUTE_LOW_FT          10000.0f  // below this, a plane climbs out of / descends into an airport...
+#define ROUTE_LOW_KM          80.0      // ...that is at most this far away
+#define ROUTE_VRATE_FPM       300.0f    // vertical rate that counts as climbing or descending
+#define ROUTE_XTRACK_KM       200.0     // airborne: at most this far from the leg's great circle...
+#define ROUTE_ALONG_SLACK_KM  50.0      // ...and at most this far before its start or past its end
+#define ROUTE_TRACK_TOL_DEG   100.0     // cruising: the track points within this of the leg's end
 // How long to stop asking a provider that refused us. 403 is a policy refusal (needs
 // approval, or a User-Agent they reject) and will not clear in seconds; 429 just means
 // we were too fast. Without these, a permanently-403 provider is retried every poll,

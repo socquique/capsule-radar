@@ -60,7 +60,8 @@ animation.
   `rangeKm`, `bright`, `vol`, `mute`, `alertmode`, `proxkm`, `usegps`, `traillen`, `maxac`,
   `idledim`, `fdsleep`, `clock`, `units`, `tempu`, `tz`, `bigtext`, `theme` (the radar hold or the
   web page), `sweep`, `airports`, `hideground`, `minalt`, `maxalt`, `milonly`, `lastview`, `rotDeg`
-  (older installs: `rot`). The route cache has its own namespace, `routes` (`route_client.cpp`).
+  (older installs: `rot`). Older versions cached routes in their own namespace, `routes`;
+  `route_cache_purge()` (`route_client.cpp`) clears it at boot.
 - First boot without saved credentials opens the WiFiManager captive portal (WiFi only; the
   centre lat/lon and every other setting are configured on the device's web page). A held
   BOOT button is NOT wired up — `PIN_BOOT_BUTTON` is defined in the board headers but unused.
