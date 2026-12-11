@@ -534,6 +534,16 @@ static float queryRadiusKm() {
     return constrain(km, ADSB_QUERY_MIN_KM, ADSB_QUERY_MAX_KM);
 }
 
+// Move the radar centre (GPS fix, or back to the saved location when GPS is turned off). The
+// radar re-projects the coastline and airports by itself; adsb_task re-queries the new area,
+// so set the radius too (same formula as boot/zoom), or it would re-begin with a stale/zero
+// g_requeryKm and fetch 0 aircraft. RAM only: the saved location is never overwritten.
+static void setCentre(double lat, double lon) {
+    g_settings.homeLat = lat; g_settings.homeLon = lon;
+    g_requeryKm = queryRadiusKm();
+    g_requery = true;
+}
+
 // Double-tap zoom: change the display range, persist it, and ask adsb_task to
 // re-query at a matching radius (safely, on its own core). Re-render immediately.
 static void onRangeChange(float km) {
@@ -803,13 +813,35 @@ static void handleRoot() {
                  i, TZOPTS[i].offMin, TZOPTS[i].dst, g_tz == TZOPTS[i].tz ? " selected" : "", TZOPTS[i].label);
         tzopts += o;
     }
+    // The location fields and the map show the SAVED location, not the live centre: a GPS fix
+    // may have moved the centre, and Save (for any setting in that form) would store the fix.
+    Preferences sp;
+    sp.begin("capsuleradar", true);
+    const double savedLat = sp.getDouble("homeLat", HOME_LAT_DEFAULT);
+    const double savedLon = sp.getDouble("homeLon", HOME_LON_DEFAULT);
+    sp.end();
     String gpsRow;   // only on the -G variant: offer to auto-set the centre from GPS
     if (gps_present()) {
-        gpsRow  = "<label><input type=checkbox class=ck ";
+        if (g_useGps && (g_settings.homeLat != savedLat || g_settings.homeLon != savedLon)) {
+            // "Store this position" saves the GPS centre as the location right away (/gpsstore).
+            char note[640];
+            snprintf(note, sizeof(note),
+                     "<div id=gn style='display:flex;align-items:center;gap:10px;font-size:12px;margin:8px 0 6px;"
+                     "padding:8px 10px;border:1px solid #2a4a39;border-radius:8px;background:#0c1a12'>"
+                     "<span style='flex:1'>Radar currently centered on the GPS position (%.5f, %.5f), %.1f %s from the "
+                     "manually specified location above.</span><button type=button class=sec "
+                     "style='flex:none;width:auto;margin:0;padding:6px 10px;font-size:12px' "
+                     "onclick='UG()'>Store this position</button></div>",
+                     g_settings.homeLat, g_settings.homeLon,
+                     geo::haversineKm(savedLat, savedLon, g_settings.homeLat, g_settings.homeLon) * ufac, uname);
+            gpsRow += note;
+        }
+        gpsRow += "<label><input type=checkbox class=ck ";
         gpsRow += g_useGps ? "checked" : "";
         gpsRow += " onchange='gp(this.checked)'>Use GPS for location *</label>";
         gpsRow += "<div style='font-size:12px;opacity:.6;margin:-2px 0 6px'>"
-                  "When on, the location above is used until the GPS gets a fix, then it takes over.<br>"
+                  "When on, the location above is used until the GPS gets a fix, then it takes over. "
+                  "Turning it off goes back to it.<br>"
                   "* Applies immediately; Save &amp; restart not needed.</div>";
     }
     // 16 KB: the page outgrew 10 KB (~10.3 KB with the GPS row), and snprintf silently cut
@@ -898,6 +930,12 @@ static void handleRoot() {
         "L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'(c) OpenStreetMap'}).addTo(MAP);"
         "var MK=L.marker(C,{draggable:true}).addTo(MAP);"
         "function S(p){document.getElementById('lat').value=p.lat.toFixed(5);document.getElementById('lon').value=p.lng.toFixed(5);}"
+        // "Store this position" (GPS note): the board saves its GPS centre and answers "lat,lon";
+        // show it in the fields and on the pin, and drop the note (the GPS centre is now saved).
+        "function UG(){fetch('/gpsstore',{headers:{'" WEB_PAGE_HDR "':'1'}}).then(function(r){"
+        "return r.ok?r.text():null}).then(function(t){if(!t)return;var a=t.split(','),"
+        "p=L.latLng(+a[0],+a[1]);MK.setLatLng(p);MAP.panTo(p);S(p);"
+        "document.getElementById('gn').style.display='none'})}"
         "MK.on('dragend',function(){S(MK.getLatLng());});"
         "MAP.on('click',function(e){MK.setLatLng(e.latlng);S(e.latlng);});"
         "setTimeout(function(){MAP.invalidateSize();},300);"
@@ -942,14 +980,14 @@ static void handleRoot() {
         "for(i=0;i<e.options.length;i++){if(+e.options[i].dataset.off===o&&+e.options[i].dataset.dst===s){b=i;break;}}"
         "if(b<0)for(i=0;i<e.options.length;i++){if(+e.options[i].dataset.off===o){b=i;break;}}"
         "if(b>=0)e.selectedIndex=b;})();</script></body></html>",
-        g_settings.homeLat, g_settings.homeLon, gpsRow.c_str(), ropts.c_str(), topts.c_str(),
+        savedLat, savedLon, gpsRow.c_str(), ropts.c_str(), topts.c_str(),
         tzopts.c_str(),
         g_brightnessDay, iopts.c_str(), g_clockOn ? "checked" : "", g_fdSleep ? "checked" : "", g_showSweep ? "checked" : "",
         g_showAirports ? "checked" : "", g_hideGround ? "checked" : "", maopts.c_str(), mbopts.c_str(), g_milOnly ? "checked" : "",
         tlopts.c_str(), mxopts.c_str(), g_bigText ? "checked" : "", g_rotation, uopts.c_str(), tuopts.c_str(),
         g_volume, g_muted ? "checked" : "", aopts.c_str(), popts.c_str(),
         g_proximityKm > 0.0f ? "" : "display:none;", g_watchList,
-        g_settings.homeLat, g_settings.homeLon, (g_tz == TZ_STR ? 0 : 1));
+        savedLat, savedLon, (g_tz == TZ_STR ? 0 : 1));
     if (len >= (int)BUFSZ)   // truncated page = broken <script>; make it loud, not silent
         Serial.printf("[web] config page truncated: %d bytes > %u buffer\n", len, (unsigned)BUFSZ);
     g_web.send(200, "text/html", buf);
@@ -1314,15 +1352,46 @@ static void handleRotate() {   // arbitrary clockwise display rotation, applied 
 static void handleGps() {   // auto-set the centre point from the LC76G GPS (-G variant)
     if (refuseUnlessPageFetch()) return;
     if (g_web.hasArg("v")) {
+        const bool wasOn = g_useGps;
         g_useGps = g_web.arg("v").toInt() != 0;
-        if (g_web.hasArg("save")) {
-            Preferences p;
-            p.begin("capsuleradar", false);
-            p.putBool("usegps", g_useGps);
-            p.end();
+        Preferences p;
+        p.begin("capsuleradar", !g_web.hasArg("save"));
+        if (g_web.hasArg("save")) p.putBool("usegps", g_useGps);
+        // Turned off: go back to the saved location now (a GPS fix may have moved the centre),
+        // rather than keeping the last fix until a restart.
+        if (wasOn && !g_useGps) {
+            const double lat = p.getDouble("homeLat", HOME_LAT_DEFAULT);
+            const double lon = p.getDouble("homeLon", HOME_LON_DEFAULT);
+            if (lat != g_settings.homeLat || lon != g_settings.homeLon) {
+                setCentre(lat, lon);
+                Serial.println("[gps] off: back to the saved location");
+            }
         }
+        p.end();
     }
     g_web.send(200, "text/plain", "ok");
+}
+
+// "Store this position" on the web page: save the GPS centre as the location (no restart; the
+// radar is already centred there). Only while GPS is on and has moved the centre.
+static void handleGpsStore() {
+    if (refuseUnlessPageFetch()) return;
+    Preferences p;
+    p.begin("capsuleradar", false);
+    const bool moved = p.getDouble("homeLat", HOME_LAT_DEFAULT) != g_settings.homeLat ||
+                       p.getDouble("homeLon", HOME_LON_DEFAULT) != g_settings.homeLon;
+    if (!g_useGps || !moved) {
+        p.end();
+        g_web.send(409, "text/plain", "no GPS position to store");
+        return;
+    }
+    p.putDouble("homeLat", g_settings.homeLat);
+    p.putDouble("homeLon", g_settings.homeLon);
+    p.end();
+    Serial.println("[gps] GPS position stored as the location");
+    char out[40];
+    snprintf(out, sizeof(out), "%.5f,%.5f", g_settings.homeLat, g_settings.homeLon);
+    g_web.send(200, "text/plain", out);
 }
 
 // Render-path timing counters (perf.h). Reading them only resets their maxima; ?bench=1 also
@@ -1597,6 +1666,7 @@ void setup() {
 #endif
     });
     g_web.on("/gps", handleGps);
+    g_web.on("/gpsstore", handleGpsStore);
     g_web.on("/perf", handlePerf);
     g_web.on("/units", handleUnits);
     g_web.on("/tempu", handleTempUnit);
@@ -1790,11 +1860,7 @@ static void loop_pass() {
             double glat, glon;
             if (gps_location(&glat, &glon) &&
                 geo::haversineKm(g_settings.homeLat, g_settings.homeLon, glat, glon) > 1.0) {
-                g_settings.homeLat = glat; g_settings.homeLon = glon;   // radar/coastline recenter
-                // re-query the new area — set the radius too (same formula as boot/zoom), or
-                // adsb_task would re-begin with a stale/zero g_requeryKm and fetch 0 aircraft.
-                g_requeryKm = queryRadiusKm();
-                g_requery = true;                                       // adsb_task re-queries the new area
+                setCentre(glat, glon);
                 Serial.printf("[gps] re-centred to %.4f, %.4f\n", glat, glon);
             }
         }
