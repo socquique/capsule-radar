@@ -1399,7 +1399,7 @@ static void handleGpsStore() {
 static void handlePerf() {
     const bool bench = g_web.hasArg("bench");
     if (bench && refuseUnlessPageFetch()) return;
-    static const size_t BUFSZ = 2048;
+    static const size_t BUFSZ = 4096;             // room for the per-task lines after the counters
     static char *buf = (char *)ps_malloc(BUFSZ);   // PSRAM, like the config page buffer
     if (!buf) { g_web.send(500, "text/plain", "no memory"); return; }
     size_t k = perf::report(buf, BUFSZ);
@@ -1571,7 +1571,8 @@ void setup() {
         ui_set_poweroff_cb([]() { g_powerOffAtMs = millis() + 600; });   // let 'Powering off' render first
 #endif
     gps_begin();       // LC76G GNSS (no-op if not the -G variant)
-    gps_set_idle_hook(display::sweepTick);   // keep the sweep moving during GPS reads (it never touches I2C)
+    gps_set_idle_hook(display::loopWithoutTouch);   // the screen keeps drawing during GPS reads (no I2C)
+    gps_set_touch_age_fn(display::inactiveMs);      // ...and a read does not start mid-touch
     battery_enable_codec_rail();   // power the ES8311 analog rail before audio init
 
     setenv("TZ", g_tz.c_str(), 1); tzset();   // SAVED zone (not the Spain default): right clock before NTP

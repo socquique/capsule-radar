@@ -839,11 +839,12 @@ static void monitor_cb(lv_disp_drv_t *drv, uint32_t ms, uint32_t px) {
 static bool     s_touchOk = false;              // touch_begin() succeeded
 static uint32_t s_touchLastMs = 0;              // when the panel was last sampled
 static bool     s_touchReplaying = false;       // LVGL is calling back for the queued samples
+static bool     s_touchHeld = false;            // the shared I2C bus is busy (GPS read): no panel reads
 
 // Read the panel into the queue: always from the read callback (force), and at most every
 // TOUCH_SAMPLE_MS between flush strips. Both run on the LVGL task.
 static void touch_sample(bool force) {
-    if (!s_touchOk) return;
+    if (!s_touchOk || s_touchHeld) return;
     const uint32_t now = millis();
     if (!force && now - s_touchLastMs < TOUCH_SAMPLE_MS) return;
     if (s_touchLastMs) perf::add(perf::TOUCH_GAP, (now - s_touchLastMs) * 1000);
@@ -971,6 +972,14 @@ void loop() {
     compose_step();
 }
 
+// loop() while another driver owns the shared I2C bus (display.h): the touch panel is not
+// read until it ends. No 2.1 has the LC76G, so the GPS read never runs this here.
+void loopWithoutTouch() {
+    s_touchHeld = true;
+    loop();
+    s_touchHeld = false;
+}
+
 // 0..255 -> PWM duty. Backlight is active-high on this board.
 void setBrightness(uint8_t v) {
     const uint32_t maxDuty = (1u << LCD_BL_PWM_BITS) - 1u;
@@ -1007,7 +1016,7 @@ void sweepConfig(uint16_t ring565, uint16_t lead565, uint16_t ink565, bool sweep
     s_pulseInk = ink565;
     s_pulseWanted = pulse;
 }
-// Check-ins from outside the driver (radar_view's update loop, the GPS idle hook). A sweep
+// Check-ins from outside the driver (radar_view's update loop). A sweep
 // tick costs about as long here as the gap to the next one, so honouring every check-in
 // left radar_view's update ~1 ms of its own work per tick (up to ~1.8 s per poll at ~38
 // aircraft). Tick only after TICK_WORK_MS since the last check-in tick: during an update
