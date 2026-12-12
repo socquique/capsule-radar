@@ -353,13 +353,19 @@ void ui_frame_done(void) {
     s_rangeShownMs = lv_tick_get();
 }
 
-// The range button sits on the scope, so it follows the theme's ring colour like the
-// scope's own range label (the rest of the UI chrome stays UI_GREEN).
+static lv_obj_t *s_holdHint = nullptr;   // "Lift to change theme", shown while a hold is armed
+
+// The range button and the theme hold's hint sit on the scope, so they follow the theme's
+// ring colour like the scope's own range label (the rest of the UI chrome stays UI_GREEN).
 void ui_apply_theme(void) {
     if (!s_zoomBtn || !s_zoomLbl) return;
     const lv_color_t c = lv_color_hex(radar::accentRgb());
     lv_obj_set_style_border_color(s_zoomBtn, c, 0);
     lv_obj_set_style_text_color(s_zoomLbl, c, 0);
+    if (s_holdHint) {                  // the theme hold's hint is on the scope too
+        lv_obj_set_style_border_color(s_holdHint, c, 0);
+        lv_obj_set_style_text_color(s_holdHint, c, 0);
+    }
 }
 
 static void zoom_cb(lv_event_t *e) {   // fires on PRESS (robust vs scroll-cancel on the tileview)
@@ -399,7 +405,6 @@ static bool s_lpArmed = false;      // hold time passed, finger still down and s
 static bool s_lpMoved = false;      // finger travelled past the drag threshold since the press
 static lv_point_t s_lpOrigin;
 static uint32_t s_lpT0 = 0;         // when the press began (LVGL tick)
-static lv_obj_t *s_holdHint = nullptr;   // "Lift to change theme", shown while a hold is armed
 // Finger travel that counts as a drag. 10 px (LVGL's scroll limit) is under 1 mm on these
 // panels, less than a still fingertip drifts: on a 1.43, 3 of 15 holds were cancelled at
 // 12-14 px (@h0verin, #36). A real swipe across tiles still cancels through PRESS_LOST.
