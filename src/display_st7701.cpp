@@ -784,6 +784,9 @@ static void flush_cb(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *px) 
     // Let the sweep tick between strips of a long LVGL frame (a full repaint takes ~200 ms).
     // Safe mid-frame: strips already flushed are in s_phys and on the panel; the rest of
     // s_phys still matches what the panel shows, so the composite is never wrong.
+    // Re-check first whether the radar is in view: a swipe away that starts inside this LVGL
+    // pass would otherwise get the sweep drawn over the moving screen until the next loop pass.
+    if (sweep_ready()) s_swVisible = ui_sweep_visible();
     compose_step();
     // Sample the touch panel too: LVGL reads it only between frames (see touch_queue.h).
     touch_sample(false);
