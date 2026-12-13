@@ -72,6 +72,7 @@ static uint16_t  s_swRing = 0x07E0, s_swLead = 0xFFFF;
 static bool      s_swWanted  = false;   // radar_view: sweep on and the theme has one
 static bool      s_swVisible = false;   // UI: radar tile shown, not mid-swipe
 static bool      s_sweepWas = false, s_pulseWas = false;   // wanted states at the last tick
+static uint32_t  s_fadeStartMs = 0;     // when the radar sweep last came on (its fade-in starts)
 static int       s_angU      = 0;       // sweep line angle on the panel (bearing-map units)
 static float     s_pcx = 0, s_pcy = 0;  // scope centre, physical pixels
 // A line from the scope centre along (ux, uy), from t0 to t1 px (t0 < 0: a tail past the
@@ -708,6 +709,7 @@ static void compose_step() {
     // clock is only looked at on ticks: it changes the picture at most that often anyway.
     const bool switched = sweepOn != s_sweepWas || pulseOn != s_pulseWas;
     if (!switched && now - s_lastComposeMs < SWEEP_FRAME_MS) return;
+    if (sweepOn && !s_sweepWas) s_fadeStartMs = now;   // coming into view: start the fade-in
     s_sweepWas = sweepOn;
     s_pulseWas = pulseOn;
     ClockFrame cf;
@@ -732,7 +734,12 @@ static void compose_step() {
     else if (sweepOn)
         s_swPhase = (s_swPhase + (uint32_t)(((uint64_t)dt * ANG_UNITS * 256) / SWEEP_COMP_PERIOD_MS)) & (ANG_UNITS * 256 - 1);
     const int u = (int)((s_swPhase >> 8) + ((uint32_t)s_rot * ANG_UNITS) / 360) & (ANG_UNITS - 1);
-    s_trailMul = clk ? cf.trailOpa : 256;
+    // The radar sweep (not the clock's hand) ramps in over SWEEP_FADE_IN_MS when it comes on,
+    // so it does not appear at full strength the moment the radar screen settles.
+    uint32_t fadeIn = 256;
+    if (sweepOn && !clk && now - s_fadeStartMs < SWEEP_FADE_IN_MS)
+        fadeIn = ((now - s_fadeStartMs) * 256) / SWEEP_FADE_IN_MS;
+    s_trailMul = clk ? cf.trailOpa : fadeIn;
     trail_tables();                                    // before the new sector: it sets the trail's extent
 
     // Dirty spans: what the old overlays covered (to restore) and what the new ones cover.
@@ -743,7 +750,8 @@ static void compose_step() {
         const float R = (float)RADAR_R_OUTER_PX;
         const float a = (float)u * (2.0f * (float)M_PI / (float)ANG_UNITS);   // 0 = up, clockwise, as in the bearing map
         s_lead = Seg{ sinf(a), -cosf(a), clk ? -R * cf.leadTail : 0.0f, clk ? R * cf.leadLen : R,
-                      (clk ? cf.leadW : SWEEP_LEAD_W) * 0.5f, s_swLead, SWEEP_LEAD_OPA, {}, 0 };
+                      (clk ? cf.leadW : SWEEP_LEAD_W) * 0.5f, s_swLead,
+                      clk ? SWEEP_LEAD_OPA : (SWEEP_LEAD_OPA * fadeIn) >> 8, {}, 0 };
         s_lead.box = seg_box(s_lead);
         s_lead.iuy = fabsf(s_lead.uy) > 1e-4f ? 1.0f / s_lead.uy : 0;
         s_angU = u;

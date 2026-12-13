@@ -122,6 +122,7 @@ static const float WEB_RANGE_KM[]   = {10.0f, 15.0f, 25.0f, 30.0f, 50.0f, 100.0f
 #define SWEEP_TRAIL_STEPS   20             // LVGL sweep: lines in the trail
 #define SWEEP_TRAIL_OPA     72             // trail opacity at the lead edge (fades to 0)
 #define SWEEP_LEAD_OPA      217            // lead line opacity
+#define SWEEP_FADE_IN_MS    250            // the radar sweep ramps in over this when the radar comes into view
 #define SWEEP_LEAD_W        2.0f           // compositor: lead line width in pixels (anti-aliased, round ends)
 #define PULSE_PERIOD_MS     2600           // centre ripple: one expansion
 #define PULSE_D_MIN         10             // ring diameter at the start / end of an expansion (px)
