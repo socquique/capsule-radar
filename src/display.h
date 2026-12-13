@@ -1,12 +1,11 @@
 #pragma once
-// M0 bring-up: CO5300 AMOLED (Arduino_GFX over QSPI) + LVGL.
-// Owns the panel + LVGL display driver so main.cpp stays glue-only.
-// Touch (CST9217 indev) and the radar UI come in later milestones.
+// The CO5300 AMOLED (co5300.h, QSPI) + LVGL: the panel, LVGL's display and touch drivers,
+// rotation and the sweep compositor, so main.cpp stays glue-only.
 #include <stdint.h>
 
 namespace display {
 
-// Init the panel and LVGL (draw buffers in PSRAM) and show the M0 hello screen.
+// Init the panel and LVGL (draw buffer in internal RAM, compositor buffers in PSRAM).
 // Returns false if the panel failed to initialize.
 bool begin();
 
@@ -40,7 +39,10 @@ uint16_t rotation();
 // visibility and the objects the sweep must not cover.
 bool sweepAvailable();          // buffers allocated: the compositor can own the sweep
 void sweepConfig(uint16_t ring565, uint16_t lead565, uint16_t ink565, bool sweep, bool pulse);
-void sweepTick();               // advance the sweep if a tick is due; no LVGL, no I2C (safe inside the GPS drain)
+void sweepTick();               // advance the sweep if a tick is due; no LVGL, no I2C
+// loop() while another driver owns the shared I2C bus (the GPS read waits ~0.3 s between its
+// steps): LVGL renders and animates as usual, but the touch panel is not read until it ends.
+void loopWithoutTouch();
 float sweepAngleDeg();          // where the sweep line is now: degrees, 0 = up (logical), clockwise
 
 } // namespace display
