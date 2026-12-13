@@ -440,7 +440,8 @@ static void sweep_draw_cb(lv_event_t *e) {
         const float ang  = s_sweepDeg - (float)i * (SWEEP_TRAIL_DEG / (float)SWEEP_TRAIL_STEPS);
         ld.opa = (lv_opa_t)(frac * frac * (float)SWEEP_TRAIL_OPA * trailMul);
         if (ld.opa < 2) continue;
-        lv_point_t p2 = rim_point(ang, R);
+        // Behind the clock's second hand the trail stops at the hand's tip, like on the boards.
+        lv_point_t p2 = rim_point(ang, clockUp ? R * s_lvClock.leadLen : R);
         lv_draw_line(dctx, &ld, &center, &p2);
     }
     if (clockUp) return;

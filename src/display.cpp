@@ -81,8 +81,9 @@ static float     s_pcx = 0, s_pcy = 0;  // scope centre, physical pixels
 struct Seg { float ux, uy, t0, t1, hw; uint16_t col; uint32_t opa; Rect box; float iuy; };   // iuy: 1/uy (0 if ~horizontal)
 // The pixels the trail can touch: bearings between two directions (the trail's ends, widened
 // a little; see trail_sector) as two half-planes through the scope centre. k0/k1: dx/dy of
-// each direction, so a row's bounds need no division.
-struct Sector { float d0x, d0y, d1x, d1y, k0, k1; };
+// each direction, so a row's bounds need no division. r: the radius the trail reaches
+// (TRAIL_DISC_R for the radar sweep; shorter behind the clock's second hand).
+struct Sector { float d0x, d0y, d1x, d1y, k0, k1, r; };
 static bool      s_trailOn   = false;   // the sweep trail is on the panel (s_trailBox, at s_angU)
 static Rect      s_trailBox  = {};
 static Sector    s_trailSec  = {};
@@ -249,10 +250,10 @@ static inline bool in_runs(const MaskRuns &r, int x) {
 // The trail at bearing unit u as a sector: from its last visible pixel (s_trailEndU) to the
 // lead, widened by a few units each way so it holds every pixel the bearing-map test below
 // can pass.
-static Sector trail_sector(int u) {
+static Sector trail_sector(int u, float r) {
     const float k = 2.0f * (float)M_PI / (float)ANG_UNITS;
     const float a0 = (float)(u - s_trailEndU - 2) * k, a1 = (float)(u + 3) * k;
-    Sector s = { sinf(a0), -cosf(a0), sinf(a1), -cosf(a1), 0, 0 };
+    Sector s = { sinf(a0), -cosf(a0), sinf(a1), -cosf(a1), 0, 0, r };
     s.k0 = fabsf(s.d0y) > 1e-6f ? s.d0x / s.d0y : 0;
     s.k1 = fabsf(s.d1y) > 1e-6f ? s.d1x / s.d1y : 0;
     return s;
@@ -264,9 +265,16 @@ static Sector trail_sector(int u) {
 // of d1 when X*d1y - Y*d1x >= 0: each bounds X on one side. Rows next to the centre always
 // keep it, where the sector is narrower than a pixel.
 static bool sector_span(const Sector &s, int y, int pad, int *xa, int *xb) {
-    const float half = s_discHalf[y];
-    if (half < 0) return false;
     const float Y = (float)y - s_pcy;
+    float half;
+    if (s.r >= (float)TRAIL_DISC_R) {          // the radar sweep: the full disc, from the table
+        half = s_discHalf[y];
+        if (half < 0) return false;
+    } else {                                   // behind the clock's shorter second hand
+        const float h2 = s.r * s.r - Y * Y;
+        if (h2 < 0) return false;
+        half = sqrtf(h2);
+    }
     float lo = -half, hi = half;
     bool in = true;
     if (fabsf(s.d0y) > 1e-6f) {
@@ -756,7 +764,10 @@ static void compose_step() {
         s_lead.iuy = fabsf(s_lead.uy) > 1e-4f ? 1.0f / s_lead.uy : 0;
         s_angU = u;
         s_trailBox = trailOn ? wedge_box(u) : Rect{};
-        s_trailSec = trail_sector(u);
+        // The trail reaches as far as the line in front of it: the full disc behind the radar
+        // sweep, the second hand's tip on the clock (it shrinks with the hand as the clock comes in).
+        s_trailSec = trail_sector(u, clk ? fminf(R * cf.leadLen + 3.0f, (float)TRAIL_DISC_R)
+                                         : (float)TRAIL_DISC_R);
         if (trailOn) spans_add_trail(s_trailSec, s_trailBox);
         if (leadOn) spans_add_seg(s_lead);
     }

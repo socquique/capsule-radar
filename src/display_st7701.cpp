@@ -279,6 +279,7 @@ struct Seg { float ux, uy, t0, t1, hw; uint16_t col; uint32_t opa; Rect box; };
 static bool      s_trailOn   = false;   // the sweep trail is on the panel (s_trailBox, at s_angU)
 static Rect      s_trailBox  = {};
 static uint32_t  s_trailMul  = 256;     // trail opacity, /256: dimmer behind the clock's second hand
+static float     s_trailR    = 0;       // radius the trail reaches, px; 0 = the whole bearing map
 static bool      s_leadOn    = false;   // the lead line (the clock's second hand) is on the panel
 static Seg       s_lead      = {};
 static Rect      s_wedge     = {};      // trail + lead boxes: what each sweep tick re-pushes
@@ -404,9 +405,17 @@ static void trail_blend(uint16_t *buf, int bx, int by, int stride, Rect r) {
         const uint16_t *am = s_angMap + (size_t)y * SCREEN_W;
         uint16_t *row = buf + (size_t)(y - by) * stride - bx;
         const uint8_t *bay = &BAYER4[(y & 3) << 2];
+        // Behind the clock's shorter second hand the trail stops at the hand's tip.
+        const float dy = (float)y - s_pcy;
+        const float rr = s_trailR > 0 ? s_trailR * s_trailR - dy * dy : 0;
+        if (s_trailR > 0 && rr < 0) continue;
         for (int x = r.x1; x <= r.x2; ++x) {
             const uint16_t m = am[x];
             if (m == ANG_OUTSIDE) continue;
+            if (s_trailR > 0) {
+                const float dx = (float)x - s_pcx;
+                if (dx * dx > rr) continue;
+            }
             const int delta = (s_angU - (int)m) & (ANG_UNITS - 1);
             if (delta >= TRAIL_U) continue;
             if (mn && masked(rowMask, mn, x, y)) continue;
@@ -710,6 +719,9 @@ static void compose_step() {
     s_trailOn = trailOn;
     s_leadOn = leadOn;
     s_trailMul = clk ? cf.trailOpa : fadeIn;
+    // The trail reaches as far as the line in front of it: the whole disc behind the radar
+    // sweep, the second hand's tip on the clock (it shrinks with the hand as the clock comes in).
+    s_trailR = (clk && cf.leadLen < 1.0f) ? (float)RADAR_R_OUTER_PX * cf.leadLen + 3.0f : 0;
 
     // The clock's hands and cap: each re-pushed (old + new box) only when it visibly changed.
     Part np[PARTS];
