@@ -269,6 +269,7 @@ static uint16_t  s_swRing = 0x07E0, s_swLead = 0xFFFF;
 static bool      s_swWanted  = false;   // radar_view: sweep on and the theme has one
 static bool      s_swVisible = false;   // UI: radar tile shown, not mid-swipe
 static bool      s_sweepWas = false, s_pulseWas = false;   // wanted states at the last tick
+static uint32_t  s_fadeStartMs = 0;     // when the radar sweep last came on (its fade-in starts)
 static int       s_angU      = 0;       // sweep line angle on the panel (bearing-map units)
 static float     s_pcx = 0, s_pcy = 0;  // scope centre, physical pixels
 // A line from the scope centre along (ux, uy), from t0 to t1 px (t0 < 0: a tail past the
@@ -278,6 +279,7 @@ struct Seg { float ux, uy, t0, t1, hw; uint16_t col; uint32_t opa; Rect box; };
 static bool      s_trailOn   = false;   // the sweep trail is on the panel (s_trailBox, at s_angU)
 static Rect      s_trailBox  = {};
 static uint32_t  s_trailMul  = 256;     // trail opacity, /256: dimmer behind the clock's second hand
+static float     s_trailR    = 0;       // radius the trail reaches, px; 0 = the whole bearing map
 static bool      s_leadOn    = false;   // the lead line (the clock's second hand) is on the panel
 static Seg       s_lead      = {};
 static Rect      s_wedge     = {};      // trail + lead boxes: what each sweep tick re-pushes
@@ -403,9 +405,17 @@ static void trail_blend(uint16_t *buf, int bx, int by, int stride, Rect r) {
         const uint16_t *am = s_angMap + (size_t)y * SCREEN_W;
         uint16_t *row = buf + (size_t)(y - by) * stride - bx;
         const uint8_t *bay = &BAYER4[(y & 3) << 2];
+        // Behind the clock's shorter second hand the trail stops at the hand's tip.
+        const float dy = (float)y - s_pcy;
+        const float rr = s_trailR > 0 ? s_trailR * s_trailR - dy * dy : 0;
+        if (s_trailR > 0 && rr < 0) continue;
         for (int x = r.x1; x <= r.x2; ++x) {
             const uint16_t m = am[x];
             if (m == ANG_OUTSIDE) continue;
+            if (s_trailR > 0) {
+                const float dx = (float)x - s_pcx;
+                if (dx * dx > rr) continue;
+            }
             const int delta = (s_angU - (int)m) & (ANG_UNITS - 1);
             if (delta >= TRAIL_U) continue;
             if (mn && masked(rowMask, mn, x, y)) continue;
@@ -658,6 +668,7 @@ static void compose_step() {
     // clock is only looked at on ticks: it changes the picture at most that often anyway.
     const bool switched = sweepOn != s_sweepWas || pulseOn != s_pulseWas;
     if (!switched && now - s_lastComposeMs < SWEEP_FRAME_MS) return;
+    if (sweepOn && !s_sweepWas) s_fadeStartMs = now;   // coming into view: start the fade-in
     s_sweepWas = sweepOn;
     s_pulseWas = pulseOn;
     ClockFrame cf;
@@ -682,6 +693,11 @@ static void compose_step() {
     else if (sweepOn)
         s_swPhase = (s_swPhase + (uint32_t)(((uint64_t)dt * ANG_UNITS * 256) / SWEEP_COMP_PERIOD_MS)) & (ANG_UNITS * 256 - 1);
     const int u = (int)((s_swPhase >> 8) + ((uint32_t)s_rot * ANG_UNITS) / 360) & (ANG_UNITS - 1);
+    // The radar sweep (not the clock's hand) ramps in over SWEEP_FADE_IN_MS when it comes on,
+    // so it does not appear at full strength the moment the radar screen settles.
+    uint32_t fadeIn = 256;
+    if (sweepOn && !clk && now - s_fadeStartMs < SWEEP_FADE_IN_MS)
+        fadeIn = ((now - s_fadeStartMs) * 256) / SWEEP_FADE_IN_MS;
 
     // Old + new boxes, pushed separately: their union would be mostly empty.
     Rect regW = (s_trailOn || s_leadOn) ? s_wedge : Rect{};
@@ -690,7 +706,8 @@ static void compose_step() {
         const float R = (float)RADAR_R_OUTER_PX;
         const float a = (float)u * (2.0f * (float)M_PI / (float)ANG_UNITS);   // 0 = up, clockwise, as in the bearing map
         s_lead = Seg{ sinf(a), -cosf(a), clk ? -R * cf.leadTail : 0.0f, clk ? R * cf.leadLen : R,
-                      (clk ? cf.leadW : SWEEP_LEAD_W) * 0.5f, s_swLead, SWEEP_LEAD_OPA, {} };
+                      (clk ? cf.leadW : SWEEP_LEAD_W) * 0.5f, s_swLead,
+                      clk ? SWEEP_LEAD_OPA : (SWEEP_LEAD_OPA * fadeIn) >> 8, {} };
         s_lead.box = seg_box(s_lead);
         s_angU = u;
         s_trailBox = trailOn ? wedge_box(u) : Rect{};
@@ -701,7 +718,10 @@ static void compose_step() {
     s_wedge = nw;
     s_trailOn = trailOn;
     s_leadOn = leadOn;
-    s_trailMul = clk ? cf.trailOpa : 256;
+    s_trailMul = clk ? cf.trailOpa : fadeIn;
+    // The trail reaches as far as the line in front of it: the whole disc behind the radar
+    // sweep, the second hand's tip on the clock (it shrinks with the hand as the clock comes in).
+    s_trailR = (clk && cf.leadLen < 1.0f) ? (float)RADAR_R_OUTER_PX * cf.leadLen + 3.0f : 0;
 
     // The clock's hands and cap: each re-pushed (old + new box) only when it visibly changed.
     Part np[PARTS];
@@ -776,6 +796,9 @@ static void flush_cb(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *px) 
     // Let the sweep tick between strips of a long LVGL frame (a full repaint takes ~200 ms).
     // Safe mid-frame: strips already flushed are in s_phys and on the panel; the rest of
     // s_phys still matches what the panel shows, so the composite is never wrong.
+    // Re-check first whether the radar is in view: a swipe away that starts inside this LVGL
+    // pass would otherwise get the sweep drawn over the moving screen until the next loop pass.
+    if (sweep_ready()) s_swVisible = ui_sweep_visible();
     compose_step();
     // Sample the touch panel too: LVGL reads it only between frames (see touch_queue.h).
     touch_sample(false);
