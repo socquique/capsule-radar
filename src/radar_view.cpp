@@ -554,6 +554,16 @@ static inline void flow_seg_rect(const FlowSeg &s, lv_area_t &r) {
     r.x2 = LV_MAX(s.a.x, s.b.x) + 2; r.y2 = LV_MAX(s.a.y, s.b.y) + 2;
 }
 
+// Redraw part of the aircraft layer. Areas are panel coordinates for the radar at rest;
+// while the radar screen slides, the layer (and what ac_draw_cb paints) is offset by the
+// layer's coords, so shift the area the same way (0 at rest).
+static void ac_invalidate(lv_area_t a) {
+    if (!s_acLayer) return;
+    const lv_coord_t dx = s_acLayer->coords.x1, dy = s_acLayer->coords.y1;
+    a.x1 += dx; a.x2 += dx; a.y1 += dy; a.y2 += dy;
+    lv_obj_invalidate_area(s_acLayer, &a);
+}
+
 // Advance each glyph from its previous position toward the new target (ease-out),
 // invalidating only the small region each one occupies. Self-limiting: when a plane
 // barely moves (far away / slow), nx==pos and it's skipped — near-zero cost.
@@ -572,7 +582,7 @@ static void interp_step(void) {
         lv_area_t inv = glyph_bbox(ac.pos);
         area_union(inv, glyph_bbox(np));
         ac.pos = np;
-        lv_obj_invalidate_area(s_acLayer, &inv);
+        ac_invalidate(inv);
     }
 #endif
 }
@@ -634,7 +644,7 @@ static void sweep_timer_cb(lv_timer_t *t) {
             if (!ac.inRange) return;                 // only the balls carry waves
             lv_area_t a = { (lv_coord_t)(ac.pos.x - 44), (lv_coord_t)(ac.pos.y - 44),
                             (lv_coord_t)(ac.pos.x + 44), (lv_coord_t)(ac.pos.y + 44) };
-            lv_obj_invalidate_area(s_acLayer, &a);
+            ac_invalidate(a);
         });
         return;
     }
@@ -655,6 +665,9 @@ static void sweep_timer_cb(lv_timer_t *t) {
 }
 
 // =============================== aircraft ====================================
+// Slide offset of the aircraft layer, set by ac_draw_cb for the pass (0 at rest).
+static lv_coord_t s_drawDx = 0, s_drawDy = 0;
+
 static void draw_trail(lv_draw_ctx_t *d, const AcDraw &ac, lv_color_t col) {
     const int n = ac.trail ? (int)ac.trail->size() : 0;
     if (n < 2) return;
@@ -665,6 +678,8 @@ static void draw_trail(lv_draw_ctx_t *d, const AcDraw &ac, lv_color_t col) {
     for (int i = 1; i < n; ++i) {
         t.opa = dim(10 + 45 * i / n);
         lv_point_t a = (*ac.trail)[i - 1], b = (*ac.trail)[i];
+        a.x += s_drawDx; a.y += s_drawDy;          // the trail points are stored at rest
+        b.x += s_drawDx; b.y += s_drawDy;
         lv_draw_line(d, &t, &a, &b);
     }
 }
@@ -733,8 +748,23 @@ static void draw_offrange(lv_draw_ctx_t *d, const AcDraw &ac) {
 static void ac_draw_cb(lv_event_t *e) {
     lv_draw_ctx_t *d = lv_event_get_draw_ctx(e);
     const bool drg = orb();
+    // The positions are panel coordinates for the radar at rest. While the radar screen
+    // slides (a swipe, or the slide after a list tap) the layer moves with it, so shift by
+    // the layer's offset: the planes then move with the rings, map and flow tracks.
+    const lv_obj_t *layer = lv_event_get_target(e);
+    s_drawDx = layer->coords.x1;
+    s_drawDy = layer->coords.y1;
 
-    for_each_drawn([&](size_t, const AcDraw &ac) {
+    for_each_drawn([&](size_t, const AcDraw &acAtRest) {
+        AcDraw moved;
+        const AcDraw *pac = &acAtRest;
+        if (s_drawDx || s_drawDy) {
+            moved = acAtRest;
+            moved.pos.x += s_drawDx;
+            moved.pos.y += s_drawDy;
+            pac = &moved;
+        }
+        const AcDraw &ac = *pac;
         if (drg) {
             if (ac.inRange) {
                 draw_trail(d, ac, ORB_FLOW);
@@ -1314,7 +1344,7 @@ void update(const std::vector<Aircraft> &aircraft, const RadarSettings &s) {
             if (!seen) inv[nInv++] = after[j].a;     // newly drawn this poll
         }
         nInv = inv_merge(inv, nInv);
-        for (int i = 0; i < nInv; ++i) lv_obj_invalidate_area(s_acLayer, &inv[i]);
+        for (int i = 0; i < nInv; ++i) ac_invalidate(inv[i]);
     } else if (s_acLayer) {
         lv_obj_invalidate(s_acLayer);
     }
