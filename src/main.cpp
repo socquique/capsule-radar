@@ -138,6 +138,27 @@ static const struct { const char *label; const char *tz; int offMin; int dst; } 
 };
 static const int TZOPTS_N = sizeof(TZOPTS) / sizeof(TZOPTS[0]);
 
+// The tapped aircraft's position for the route lookup: route_fetch() checks each leg of the
+// flight number's route against it. The loop's handoff leaves g_snap with the snapshot on
+// screen (the one the user tapped) and g_aircraft with the previous or the next one, so a
+// plane that just appeared is only in g_snap: search it first, then g_aircraft. Both are
+// read under g_ac_mutex; g_snap only changes in the locked swap, the loop just reads it.
+static bool aircraft_by_call(const char *call, RoutePlane *out) {
+    if (xSemaphoreTake(g_ac_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return false;
+    bool found = false;
+    for (const std::vector<Aircraft> *list : { &g_snap, &g_aircraft }) {
+        for (const Aircraft &a : *list) {
+            if (a.flight != call) continue;
+            *out = { a.lat, a.lon, a.altBaro, a.onGround, a.baroRate, a.track };
+            found = true;
+            break;
+        }
+        if (found) break;
+    }
+    xSemaphoreGive(g_ac_mutex);
+    return found;
+}
+
 // ---- WiFi: move to a clearly stronger mesh node while connected (wifi_roam.h decides) ----
 // Runs in adsb_task between fetches, so a check never lands inside a request. A check is one
 // active scan of our SSID on the current channel (~WIFI_ROAM_SCAN_MS_PER_CHAN); a move is
@@ -231,6 +252,7 @@ static void adsb_task(void*) {
     WifiRoam roam;                           // stronger mesh node: see wifi_roam.h and roam_check()
     uint32_t roamMoveAt = 0;                 // !=0: millis() when our own move started
     bool roamRetried = false;
+    uint32_t routePostAt = 0;                // !=0: millis() of the last route POST (ROUTE_MIN_GAP_MS)
     for (;;) {
         const bool conn = (WiFi.status() == WL_CONNECTED);
         if (conn && !wasConnected) {
@@ -395,20 +417,20 @@ static void adsb_task(void*) {
             // Then the on-demand lookups for the selected aircraft. Their timeouts are kept
             // short (see photo_client / route_client) so a slow photo server can't freeze the
             // feed for long; the next loop iteration polls again as soon as they return.
+            // Route POSTs stay ROUTE_MIN_GAP_MS apart (adsb.im's terms): a lookup asked for
+            // sooner waits, and the card shows "Looking up route..." until then.
             char wantCall[12];
-            if (route_pending(wantCall, sizeof(wantCall))) {
+            if ((routePostAt == 0 || millis() - routePostAt >= ROUTE_MIN_GAP_MS) &&
+                route_pending(wantCall, sizeof(wantCall))) {
+                RoutePlane plane;
+                const bool seen = aircraft_by_call(wantCall, &plane);
                 char from[40] = "", to[40] = "";
-                if (route_cache_get(wantCall, from, sizeof(from), to, sizeof(to))) {
-                    route_store(wantCall, from, to);                       // NVS hit, no network
-                    Serial.printf("[route] %s (cache): '%s' -> '%s'\n", wantCall, from, to);
-                } else if (route_fetch(wantCall, from, sizeof(from), to, sizeof(to))) {
-                    route_store(wantCall, from, to);
-                    route_cache_put(wantCall, from, to);                  // remember across reboots
-                    Serial.printf("[route] %s (net): '%s' -> '%s'\n", wantCall, from, to);
-                } else {
-                    route_store(wantCall, from, to);   // empty -> don't refetch this session
-                    Serial.printf("[route] %s: no route\n", wantCall);
-                }
+                if (seen) routePostAt = millis() | 1u;   // the POST below starts the next gap
+                if (seen && route_fetch(wantCall, plane, from, sizeof(from), to, sizeof(to)))
+                    Serial.printf("[route] %s: '%s' -> '%s'\n", wantCall, from, to);
+                else if (!seen)
+                    Serial.printf("[route] %s: not in the latest snapshot\n", wantCall);
+                route_store(wantCall, from, to);   // empty -> "Route unavailable"; no refetch this session
             }
             char wantHex[10];
             if (photo_pending(wantHex, sizeof(wantHex))) photo_fetch(wantHex);
@@ -1502,7 +1524,7 @@ void setup() {
     mbedtls_platform_set_calloc_free(tls_calloc, tls_free);   // before any TLS use
 
     loadSettings();
-    route_cache_begin();   // clear stale route cache if the label format changed
+    route_cache_purge();   // free the NVS space of the old adsbdb route cache (once)
 
     // --- Display + LVGL (M0) ----------------------------------------------
     // CO5300 AMOLED over QSPI + LVGL draw buffers in PSRAM, then a hello screen.
