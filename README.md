@@ -70,8 +70,9 @@ Since 1.7.0 the panel streams through bounce buffers with a real page flip, whic
 sideways picture shift ([#49](https://github.com/socquique/capsule-radar/issues/49)) and the
 tearing (#54).
 
-**Built the 2.1 locally before 1.7.0?** Settings already in the generated
-`sdkconfig.esp32-s3-lcd-21` win over `custom_sdkconfig` in `platformio.ini`, so delete that
+**Built the 2.1 locally before 1.7.0, or before the move to pioarduino 55.03.313?** Settings
+already in the generated `sdkconfig.esp32-s3-lcd-21` win over `custom_sdkconfig` in
+`platformio.ini`, so delete that
 file, build any AMOLED board once (e.g. `pio run -e esp32-s3-amoled-175`, which puts back the
 stock framework libraries), then build the 2.1 again. Otherwise the build succeeds but keeps
 the old panel settings. Fresh clones and CI are not affected.
@@ -110,6 +111,9 @@ The 1.75″ board is in a **global stock squeeze** right now (even Waveshare lis
 <sub>The Amazon links are affiliate links — as an Amazon Associate I earn from qualifying purchases, at no extra cost to you. The Waveshare links are plain links.</sub>
 
 ## Build & flash (PlatformIO)
+
+Needs **PlatformIO Core 6.2.0 or newer**, on Python 3.10+. Upgrade with `pio upgrade`, or in VS Code
+run *PlatformIO: Upgrade PlatformIO Core*; older versions stop with `IncompatiblePlatform`.
 
 ```bash
 pio run -e esp32-s3-amoled-175 -t upload     # build + flash over USB-C (1.75)
