@@ -2,6 +2,7 @@
 
 ## Toolchain
 - VS Code + **PlatformIO** (recommended for Claude Code) OR Arduino IDE 2.x.
+- PlatformIO Core **6.2.0 or newer**, on Python 3.10+ (`pio upgrade`, or *PlatformIO: Upgrade PlatformIO Core* in VS Code). Older versions stop with `IncompatiblePlatform`.
 - USB-C cable. On first flash you may need to hold **BOOT** then tap **PWR/RST**.
 
 ## PlatformIO
