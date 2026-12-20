@@ -109,6 +109,7 @@ static volatile bool         g_wxRadarDirty = false;
 static volatile bool         g_cloudImageDirty = false;
 static volatile uint32_t     g_roamHoldUntilMs = 0;                  // !=0: our own WiFi move is under way; the HUD keeps its pre-move state until then
 static volatile bool         g_uiInUse = false;                      // touched in the last WIFI_ROAM_IN_USE_MS or a detail card open (core 1 -> core 0)
+static uint32_t              g_updateDarkMs = 0;                     // /update: last data while the screen is held dark (0 = not held)
 static volatile bool         g_otaBusy = false;                      // an OTA upload is running: no WiFi moves
 
 // Web-selectable time zones (label + POSIX TZ). The <option> value is the index; the save
@@ -1446,6 +1447,8 @@ static void handleUpdateUpload() {
         if (g_updateBlocked) { Serial.println("[update] upload refused (cross-site)"); return; }
         g_otaBusy = true;                       // no WiFi moves while an image is coming in
         Serial.printf("[update] start: %s\n", up.filename.c_str());
+        display::holdDarkForUpdate(true);       // the 2.1's picture jitters during flash writes
+        g_updateDarkMs = millis();
         // An earlier upload that never reached END (page closed, WiFi drop) leaves Update
         // "running"; begin() then fails and EVERY later upload bricks at 0 % until a
         // reboot. Abort any stale session first, then start clean.
@@ -1454,16 +1457,20 @@ static void handleUpdateUpload() {
     } else if (up.status == UPLOAD_FILE_WRITE) {
         if (!g_updateBlocked && Update.isRunning() &&
             Update.write(up.buf, up.currentSize) != up.currentSize) Update.printError(Serial);
+        if (g_updateDarkMs) g_updateDarkMs = millis();
     } else if (up.status == UPLOAD_FILE_END) {
         if (g_updateBlocked) return;           // refused above: nothing to finish
         g_otaBusy = false;
         g_updateDone = Update.end(true);
         if (g_updateDone) Serial.printf("[update] done: %u bytes\n", (unsigned)up.totalSize);
         else Update.printError(Serial);
+        if (!g_updateDone) { display::holdDarkForUpdate(false); g_updateDarkMs = 0; }   // success: dark until the reboot
     } else if (up.status == UPLOAD_FILE_ABORTED) {
         // The browser gave up mid-stream. Free the writer so the NEXT upload can begin.
         Update.abort();
         g_otaBusy = false;
+        display::holdDarkForUpdate(false);
+        g_updateDarkMs = 0;
         Serial.println("[update] upload aborted");
     }
 }
@@ -1704,6 +1711,11 @@ static void loop_pass() {
         perf::Scope t(perf::WEB);
         g_web.handleClient();       // serve the configuration web page
     }
+    if (g_updateDarkMs && millis() - g_updateDarkMs > UPDATE_DARK_TIMEOUT_MS) {   // upload went quiet
+        display::holdDarkForUpdate(false);
+        g_updateDarkMs = 0;
+        Serial.println("[update] no data for a while: screen back on");
+    }
     if (g_useGps) {                 // pull NMEA from the LC76G (only when GPS auto-location is on)
         perf::Scope t(perf::GPS);
         gps_poll();
@@ -1745,9 +1757,9 @@ static void loop_pass() {
     static bool otaUp = false;
     if (!otaUp && WiFi.status() == WL_CONNECTED) {
         ArduinoOTA.setHostname("capsuleradar");        // -> capsuleradar.local (registers mDNS)
-        ArduinoOTA.onStart([] { g_otaBusy = true; });  // no WiFi moves while an image is coming in
-        ArduinoOTA.onEnd([] { g_otaBusy = false; });
-        ArduinoOTA.onError([](ota_error_t) { g_otaBusy = false; });
+        ArduinoOTA.onStart([] { g_otaBusy = true; display::holdDarkForUpdate(true); });  // no WiFi moves; 2.1 dark
+        ArduinoOTA.onEnd([] { g_otaBusy = false; });   // ArduinoOTA reboots next: stay dark
+        ArduinoOTA.onError([](ota_error_t) { g_otaBusy = false; display::holdDarkForUpdate(false); });
         ArduinoOTA.begin();
         MDNS.addService("http", "tcp", 80);            // advertise the config web page
         otaUp = true;

@@ -1137,6 +1137,7 @@ void setBrightness(uint8_t v) {
     co5300::setBrightness(v);
     s_touchQ.setWakeOnly(v == 0);   // a dark panel takes a touch only as a wake-up
 }
+void holdDarkForUpdate(bool) {}     // the CO5300 keeps its picture during flash writes (display.h)
 
 void setRotation(uint16_t degrees) {
     uint16_t normalized = (uint16_t)(degrees % 360);

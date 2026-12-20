@@ -1005,11 +1005,25 @@ void loopWithoutTouch() {
     s_touchHeld = false;
 }
 
-// 0..255 -> PWM duty. Backlight is active-high on this board.
-void setBrightness(uint8_t v) {
+// 0..255 -> PWM duty. Backlight is active-high on this board. While a firmware update holds
+// the screen dark, the level and the wake-only touch the firmware asks for are kept, and come
+// back when the hold ends; meanwhile a touch only wakes, as on a dark panel (display.h).
+static uint8_t s_blLevel = BRIGHTNESS_DEFAULT;
+static bool s_blHeldDark = false;
+static bool s_wakeOnlyReq = false;
+static void backlight_apply() {
     const uint32_t maxDuty = (1u << LCD_BL_PWM_BITS) - 1u;
-    ledcWrite(PIN_LCD_BL, (uint32_t)v * maxDuty / 255u);
-    s_touchQueue.setWakeOnly(v == 0);   // a dark panel takes a touch only as a wake-up (as display.cpp)
+    ledcWrite(PIN_LCD_BL, s_blHeldDark ? 0u : (uint32_t)s_blLevel * maxDuty / 255u);
+    s_touchQueue.setWakeOnly(s_wakeOnlyReq || s_blHeldDark);
+}
+void setBrightness(uint8_t v) {
+    s_blLevel = v;
+    s_wakeOnlyReq = (v == 0);          // a dark panel takes a touch only as a wake-up (as display.cpp)
+    backlight_apply();
+}
+void holdDarkForUpdate(bool dark) {
+    s_blHeldDark = dark;
+    backlight_apply();
 }
 
 void setRotation(uint16_t degrees) {
@@ -1058,7 +1072,10 @@ float sweepAngleDeg() { return (float)(s_swPhase >> 8) * (360.0f / (float)ANG_UN
 
 uint32_t inactiveMs() { return s_ready ? lv_disp_get_inactive_time(NULL) : 0; }
 
-void setTouchWakeOnly(bool on) { s_touchQueue.setWakeOnly(on); }   // as display.cpp
+void setTouchWakeOnly(bool on) {    // as display.cpp; an update's dark hold stays wake-only
+    s_wakeOnlyReq = on;
+    backlight_apply();
+}
 
 } // namespace display
 
