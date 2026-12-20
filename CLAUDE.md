@@ -33,7 +33,9 @@ alerts, `BOARD_HAS_BUZZER`). Pins in
 `display.cpp`'s API, so a change to `display.cpp` (touch queue, brightness, sweep) may need
 porting there. Build with `-e esp32-s3-lcd-21`: `custom_sdkconfig` rebuilds ESP-IDF, so the
 first build is slow. The sideways shift (#49) was fixed in #54 (bounce buffers + page flip);
-after changing `custom_sdkconfig`, delete `sdkconfig.esp32-s3-lcd-21` or the old values stick.
+a change to `custom_sdkconfig` makes pioarduino regenerate `sdkconfig.esp32-s3-lcd-21` and rebuild
+the libraries; files left from an older ESP-IDF (e.g. a 2.1 build before a platform update) are
+caught by `tools/check_sdkconfig.py`, which stops the build and says what to delete.
 
 ## Stack decision
 **PlatformIO + Arduino framework.** Libraries:

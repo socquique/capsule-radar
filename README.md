@@ -75,7 +75,9 @@ already in the generated `sdkconfig.esp32-s3-lcd-21` win over `custom_sdkconfig`
 `platformio.ini`, so delete that
 file, build any AMOLED board once (e.g. `pio run -e esp32-s3-amoled-175`, which puts back the
 stock framework libraries), then build the 2.1 again. Otherwise the build succeeds but keeps
-the old panel settings. Fresh clones and CI are not affected.
+the old panel settings. Fresh clones and CI are not affected. The 2.1 build checks for such
+leftovers before it starts (`tools/check_sdkconfig.py`) and, if it finds any, stops and lists
+what to delete.
 
 The 2.1-inch board uses a 480×480 ST7701 RGB IPS panel, CST820 touch, and a
 TCA9554 GPIO expander. Its pin map and timings live in `src/boards/board_lcd_21.h`.
