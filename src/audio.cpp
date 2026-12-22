@@ -1,7 +1,7 @@
 // ES8311 codec "ping" generator. See audio.h for the core/bus discipline.
 //
-// Uses the IDF I2S driver directly (the Arduino ESP_I2S wrapper hit an IRAM-safe
-// GDMA/interrupt mismatch in the precompiled libs: "Register tx callback failed").
+// Uses the IDF standard-mode I2S driver directly. (On an older core the Arduino ESP_I2S
+// wrapper failed to start here: "Register tx callback failed".)
 // The ES8311 register init below is the canonical DAC-playback sequence; if the
 // speaker stays silent, cross-check it against the Waveshare 08_ES8311 demo — only
 // that table is board-specific, the rest is independent.
@@ -15,7 +15,8 @@
 // panel's QSPI CS and SCLK, so configuring I2S here would break the display.
 #if BOARD_HAS_AUDIO
 #include <Wire.h>
-#include "driver/i2s.h"
+#include "driver/i2s_std.h"
+#include "esp_err.h"
 #include "esp_heap_caps.h"
 #include <math.h>
 
@@ -23,6 +24,7 @@
 #define SR            16000          // playback sample rate (a beep; pitch-tolerant)
 #define I2S_PORT      I2S_NUM_0
 
+static i2s_chan_handle_t s_tx = nullptr;
 static bool s_ok = false;
 static int16_t *s_buf = nullptr;     // tone scratch in PSRAM (keeps internal RAM free for TLS)
 static const size_t S_BUF_LEN = SR / 2 * 2;   // up to 500 ms, stereo interleaved
@@ -114,30 +116,33 @@ static void es8311_init() {
 }
 
 static bool i2s_setup() {
-    i2s_config_t cfg = {};
-    cfg.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX);
-    cfg.sample_rate = SR;
-    cfg.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;
-    cfg.channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT;       // stereo
-    cfg.communication_format = I2S_COMM_FORMAT_STAND_I2S;
-    cfg.intr_alloc_flags = ESP_INTR_FLAG_LEVEL1;
-    cfg.dma_buf_count = 4;
-    cfg.dma_buf_len = 256;
-    cfg.use_apll = false;
-    cfg.tx_desc_auto_clear = true;
-    cfg.fixed_mclk = 0;
-    cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;
-    cfg.bits_per_chan = I2S_BITS_PER_CHAN_16BIT;
-    if (i2s_driver_install(I2S_PORT, &cfg, 0, nullptr) != ESP_OK) return false;
+    i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_PORT, I2S_ROLE_MASTER);
+    chan.dma_desc_num  = 4;                 // 4 x 256 frames, ~64 ms at 16 kHz
+    chan.dma_frame_num = 256;
+    chan.auto_clear    = true;              // silence, not a repeat of the last buffer, when idle
+    chan.intr_priority = 1;
+    esp_err_t err = i2s_new_channel(&chan, &s_tx, nullptr);
+    if (err != ESP_OK) {
+        Serial.printf("[audio] I2S channel: %s\n", esp_err_to_name(err));
+        return false;
+    }
 
-    i2s_pin_config_t pins = {};
-    pins.mck_io_num   = PIN_I2S_MCLK;
-    pins.bck_io_num   = PIN_I2S_BCLK;
-    pins.ws_io_num    = PIN_I2S_LRCLK;
-    pins.data_out_num = PIN_I2S_DOUT;
-    pins.data_in_num  = I2S_PIN_NO_CHANGE;
-    if (i2s_set_pin(I2S_PORT, &pins) != ESP_OK) { i2s_driver_uninstall(I2S_PORT); return false; }
-    i2s_zero_dma_buffer(I2S_PORT);
+    i2s_std_config_t cfg = {};
+    cfg.clk_cfg  = I2S_STD_CLK_DEFAULT_CONFIG(SR);          // MCLK = 256 * SR
+    cfg.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+    cfg.gpio_cfg.mclk = (gpio_num_t)PIN_I2S_MCLK;
+    cfg.gpio_cfg.bclk = (gpio_num_t)PIN_I2S_BCLK;
+    cfg.gpio_cfg.ws   = (gpio_num_t)PIN_I2S_LRCLK;
+    cfg.gpio_cfg.dout = (gpio_num_t)PIN_I2S_DOUT;
+    cfg.gpio_cfg.din  = I2S_GPIO_UNUSED;
+    err = i2s_channel_init_std_mode(s_tx, &cfg);
+    if (err == ESP_OK) err = i2s_channel_enable(s_tx);
+    if (err != ESP_OK) {
+        Serial.printf("[audio] I2S start: %s\n", esp_err_to_name(err));
+        i2s_del_channel(s_tx);
+        s_tx = nullptr;
+        return false;
+    }
     return true;
 }
 
@@ -157,13 +162,13 @@ static size_t gen_beep(int16_t *buf, size_t cap, float freq, int ms, float amp) 
 }
 
 // Queue `ms` of silence. A gap between beeps must be written as samples: the DMA holds
-// ~64 ms (4 x 256 frames at 16 kHz), so i2s_write() returns while a beep is still playing,
+// ~64 ms (4 x 256 frames at 16 kHz), so i2s_channel_write() returns while a beep is still playing,
 // and a delay() shorter than that leaves no audible gap (the double beep sounds like one).
 static void write_silence(int16_t *buf, int ms) {
     const size_t n = (size_t)((long)SR * ms / 1000) * 2;   // stereo samples
     memset(buf, 0, n * sizeof(int16_t));
     size_t bw;
-    i2s_write(I2S_PORT, buf, n * 2, &bw, portMAX_DELAY);
+    i2s_channel_write(s_tx, buf, n * 2, &bw, portMAX_DELAY);
 }
 
 static void play_cue(int cue) {
@@ -180,23 +185,23 @@ static void play_cue(int cue) {
     size_t bw;
     if (cue == 2) {                                // self-test: ~2 s continuous tone, PA held
         size_t ns = gen_beep(buf, S_BUF_LEN, 1000.0f, 480, amp);
-        for (int k = 0; k < 4; ++k) i2s_write(I2S_PORT, buf, ns * 2, &bw, portMAX_DELAY);
+        for (int k = 0; k < 4; ++k) i2s_channel_write(s_tx, buf, ns * 2, &bw, portMAX_DELAY);
     } else if (cue == AUDIO_EMERGENCY) {           // three rising beeps, distinct from the double beep
         const float f[3] = {1320.0f, 1570.0f, 1760.0f};
         for (int k = 0; k < 3; ++k) {
             size_t ns = gen_beep(buf, S_BUF_LEN, f[k], 80, amp);
-            i2s_write(I2S_PORT, buf, ns * 2, &bw, portMAX_DELAY);
+            i2s_channel_write(s_tx, buf, ns * 2, &bw, portMAX_DELAY);
             if (k < 2) write_silence(buf, 70);
         }
     } else if (cue == AUDIO_ALERT) {
         for (int k = 0; k < 2; ++k) {
             size_t ns = gen_beep(buf, S_BUF_LEN, 1320.0f, 80, amp);
-            i2s_write(I2S_PORT, buf, ns * 2, &bw, portMAX_DELAY);
+            i2s_channel_write(s_tx, buf, ns * 2, &bw, portMAX_DELAY);
             if (k == 0) write_silence(buf, 70);
         }
     } else {
         size_t ns = gen_beep(buf, S_BUF_LEN, 880.0f, 160, amp);
-        i2s_write(I2S_PORT, buf, ns * 2, &bw, portMAX_DELAY);
+        i2s_channel_write(s_tx, buf, ns * 2, &bw, portMAX_DELAY);
     }
     delay(90);                                     // let the DMA clock the tail out before cutting the amp
     digitalWrite(PIN_AUDIO_PA, LOW);               // mute amp between pings (saves power, kills hiss)
