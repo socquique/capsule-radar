@@ -267,6 +267,10 @@ static const float WEB_RANGE_KM[]   = {10.0f, 15.0f, 25.0f, 30.0f, 50.0f, 100.0f
 #define WIFI_ROAM_HUD_HOLD_MS     10000UL   // during our own move the HUD shows the pre-move state up to this long
 #define WIFI_ROAM_RETRY_MS        20000UL   // still not back this long after a move -> ask to connect once more
 
+// A web-page update holds the 2.1's screen dark (display::holdDarkForUpdate); if no data has
+// arrived for this long (the browser or WiFi went away without an abort), the screen comes back.
+#define UPDATE_DARK_TIMEOUT_MS    15000UL
+
 // ---------- Debug ----------
 #define DEBUG_MEM           0               // 1 = print a [mem] heap/fps line every 5s on serial
 

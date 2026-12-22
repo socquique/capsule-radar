@@ -17,6 +17,14 @@ void loop();
 // its lift (TouchQueue::setWakeOnly). Any other value turns that off: see setTouchWakeOnly.
 void setBrightness(uint8_t v);
 
+// Hold the screen dark while a firmware update writes the flash (true), or let it show the
+// brightness setBrightness() asked for again (false). On the LCD 2.1 the RGB panel is refilled
+// from PSRAM, which can't be read while the flash is written, so the picture jitters for the
+// whole upload; the backlight goes off instead, and a touch meanwhile only wakes (as at
+// brightness 0). The AMOLED panels keep their own picture and don't jitter, so there it does
+// nothing.
+void holdDarkForUpdate(bool dark);
+
 // ms since the last touch (LVGL inactivity timer) — for idle auto-dim.
 uint32_t inactiveMs();
 
