@@ -864,7 +864,7 @@ static void handleRoot() {
         ".dot{width:44px;height:44px;border-radius:50%%;border:2px solid #1dff86;position:relative;"
         "overflow:hidden;flex:0 0 auto;box-shadow:0 0 16px rgba(29,255,134,.4)}"
         ".dot::before{content:'';position:absolute;inset:0;animation:sw 3s linear infinite;"
-        "background:conic-gradient(from 0deg,rgba(29,255,134,.65),transparent 55%%)}"
+        "background:conic-gradient(from 0deg,transparent 45%%,rgba(29,255,134,.65))}"
         "@keyframes sw{to{transform:rotate(360deg)}}"
         "h1{color:#1dff86;font-size:20px;margin:0}.sub{color:#6f8c7d;font-size:12px;margin:2px 0 0}"
         ".t{color:#1dff86;font-size:11px;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:10px;opacity:.85}"
