@@ -25,8 +25,13 @@
 // only one up at the first check), but less often: after WIFI_ROAM_ALONE_CHECKS checks in a
 // row hear no other node, the period goes to 20, then 40 min, and back to 10 as soon as
 // another node is heard or WiFi rejoins. While no other node is heard the weak-signal
-// trigger is off (on a weak single access point it would scan every 2 min for nothing), and
-// the all-channel scan runs at most every WIFI_ROAM_WIDE_GAP_MS.
+// trigger is off (on a weak single access point it would scan every 2 min for nothing).
+//
+// A check scans only the channel we are on, which is quick but can't see a mesh that has put
+// its nodes on different channels. When the average is below WIFI_ROAM_WIDE_DBM and nothing on
+// our channel is worth a move, the check goes on to scan every channel. The best node can be
+// the last one back after a mesh restart, so the first WIFI_ROAM_WIDE_SOON of those scans
+// after a join may be one WIFI_ROAM_PERIOD_MS apart; then at most every WIFI_ROAM_WIDE_GAP_MS.
 #include <stdint.h>
 #include <string.h>
 #include "config.h"
@@ -57,6 +62,7 @@ public:
             _nextMs = nowMs + (_periodMs > WIFI_ROAM_MOVE_GAP_MS ? _periodMs : WIFI_ROAM_MOVE_GAP_MS);
         } else {
             _nextMs = nowMs + WIFI_ROAM_FIRST_CHECK_MS;
+            _wides = 0;                  // the mesh may have changed: look on every channel soon
         }
         _lastCheckMs = nowMs;            // the weak trigger also waits its gap after a join
         return r;
@@ -95,14 +101,17 @@ public:
         return NOT_DUE;
     }
 
-    // A one-channel scan found no other node: worth one all-channel scan only on a weak link
-    // (the mesh may have split its channels), and at most every WIFI_ROAM_WIDE_GAP_MS.
+    // After a one-channel scan: also scan every channel? Only on a link that leaves room for
+    // improvement, when no node on this channel is worth a move, and not too often (see top).
     // True means the caller runs that scan now, so the time is recorded here.
-    bool wantWideScan(const Seen* seen, int n, const uint8_t cur[6], uint32_t nowMs) {
-        if (!weak() || bestOther(seen, n, cur) >= 0) return false;
-        if (_wideOnce && (int32_t)(nowMs - _lastWideMs) < (int32_t)WIFI_ROAM_WIDE_GAP_MS)
-            return false;
-        _wideOnce = true;
+    bool wantWideScan(const Seen* seen, int n, const uint8_t cur[6], int curRssi, uint32_t nowMs) {
+        float avg;
+        if (!averageRssi(&avg) || avg >= WIFI_ROAM_WIDE_DBM) return false;
+        const int b = bestOther(seen, n, cur);
+        if (b >= 0 && judge(seen[b].rssi, hereRssi(seen, n, cur, curRssi)) == MOVE) return false;
+        const uint32_t gap = _wides < WIFI_ROAM_WIDE_SOON ? WIFI_ROAM_PERIOD_MS : WIFI_ROAM_WIDE_GAP_MS;
+        if (_wides > 0 && (int32_t)(nowMs - _lastWideMs) < (int32_t)gap) return false;
+        if (_wides < 255) _wides++;
         _lastWideMs = nowMs;
         return true;
     }
@@ -111,19 +120,16 @@ public:
     // scan's own reading of our node is used instead when it lists it, so both numbers come
     // from the same scan. `*best` = index of the strongest other node, or -1.
     Verdict decide(const uint8_t cur[6], int curRssi, const Seen* seen, int n, uint32_t nowMs,
-                   int* best, int* hereRssi) {
+                   int* best, int* here) {
         _lastCheckMs = nowMs;
-        for (int i = 0; i < n; i++)
-            if (memcmp(seen[i].bssid, cur, 6) == 0) { curRssi = seen[i].rssi; break; }
-        if (hereRssi) *hereRssi = curRssi;
+        curRssi = hereRssi(seen, n, cur, curRssi);
+        if (here) *here = curRssi;
         const int b = bestOther(seen, n, cur);
         if (best) *best = b;
         if (b < 0) { if (_alone < 255) _alone++; } else _alone = 0;
         _nextMs = nowMs + nextPeriodMs();
         if (b < 0) return STAY_NO_OTHER;
-        if (seen[b].rssi < WIFI_ROAM_MIN_DBM) return STAY_TOO_WEAK;
-        if (seen[b].rssi - curRssi < WIFI_ROAM_MARGIN_DB) return STAY_NOT_BETTER;
-        return MOVE;
+        return judge(seen[b].rssi, curRssi);
     }
 
     // decide() said MOVE but the radar is in use (touched recently, or a detail card open):
@@ -155,6 +161,19 @@ public:
     int aloneChecks() const { return _alone; }
 
 private:
+    static Verdict judge(int other, int here) {
+        if (other < WIFI_ROAM_MIN_DBM) return STAY_TOO_WEAK;
+        if (other - here < WIFI_ROAM_MARGIN_DB) return STAY_NOT_BETTER;
+        return MOVE;
+    }
+
+    // The scan's own reading of our node, or `rssi` when it isn't listed.
+    static int hereRssi(const Seen* seen, int n, const uint8_t cur[6], int rssi) {
+        for (int i = 0; i < n; i++)
+            if (memcmp(seen[i].bssid, cur, 6) == 0) return seen[i].rssi;
+        return rssi;
+    }
+
     static int bestOther(const Seen* seen, int n, const uint8_t cur[6]) {
         int b = -1;
         for (int i = 0; i < n; i++) {
@@ -167,8 +186,8 @@ private:
     bool     _up = false;
     bool     _moving = false;
     bool     _movedOnce = false;
-    bool     _wideOnce = false;
     uint8_t  _alone = 0;                 // checks in a row that heard no other node
+    uint8_t  _wides = 0;                 // all-channel scans since the last join
     uint32_t _lastWideMs = 0;
     uint8_t  _movedFrom[6] = {0};
     uint32_t _nextMs = 0;

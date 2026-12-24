@@ -189,18 +189,64 @@ int main() {
         assert(r.due(52 * MIN) == WifiRoam::DUE_WEAK);
     }
 
-    // ---- the all-channel fallback scan: weak link, nothing else heard, at most hourly ----
+    // ---- the all-channel scan: a mediocre link and nothing on this channel worth a move ----
     {
         WifiRoam r;
+        r.onConnected(FAR, 0);
+        WifiRoam::Seen alone[] = {seen(FAR, -67)};
+        WifiRoam::Seen weakOther[] = {seen(FAR, -67), seen(FARTHEST, -66)};
+        WifiRoam::Seen better[] = {seen(FAR, -67), seen(FARTHEST, -56)};
+        assert(!r.wantWideScan(alone, 1, FAR, -67, 3 * MIN));      // no average yet
+        for (int i = 0; i < 3; i++) r.onPollRssi(-60);
+        assert(!r.wantWideScan(alone, 1, FAR, -60, 3 * MIN));      // exactly at the limit: good enough
+        for (int i = 0; i < 3; i++) r.onPollRssi(-67);
+        assert(!r.wantWideScan(better, 2, FAR, -67, 3 * MIN));     // a move is already on offer
+        assert(r.wantWideScan(weakOther, 2, FAR, -67, 3 * MIN));   // heard, but not worth a move
+        assert(!r.wantWideScan(alone, 1, FAR, -67, 13 * MIN - 1));
+        assert(r.wantWideScan(alone, 1, FAR, -67, 13 * MIN));      // three of them 10 min apart
+        assert(r.wantWideScan(alone, 1, FAR, -67, 23 * MIN));
+        assert(!r.wantWideScan(alone, 1, FAR, -67, 33 * MIN));     // then hourly
+        assert(!r.wantWideScan(nullptr, 0, FAR, -67, 83 * MIN - 1));
+        assert(r.wantWideScan(nullptr, 0, FAR, -67, 83 * MIN));
+        r.onDisconnected();
+        r.onConnected(FAR, 85 * MIN);                              // a new join starts over
+        for (int i = 0; i < 3; i++) r.onPollRssi(-67);
+        assert(r.wantWideScan(alone, 1, FAR, -67, 88 * MIN));
+    }
+    {
+        // Seen after a mesh update that split the channels: joined a far node at about -67 with
+        // only other far nodes on its channel, while the near one (-23) was on another channel.
+        // It comes back 5 min after our join, so the first all-channel scan just misses it.
+        WifiRoam r;
+        const WifiRoam::Seen onChannel[] = {seen(FAR, -64), seen(FARTHEST, -67)};
+        const WifiRoam::Seen everywhere[] = {seen(FAR, -64), seen(FARTHEST, -67), seen(NEAR, -23)};
+        r.onConnected(FAR, 0);
+        uint32_t movedAt = 0;
+        int wides = 0;
+        for (uint32_t t = 0; t < 180 * MIN && !movedAt; t += 1000) {
+            if (t % 2000 == 0) r.onPollRssi(-67);
+            if (r.due(t) == WifiRoam::NOT_DUE) continue;
+            const bool wide = r.wantWideScan(onChannel, 2, FAR, -64, t);
+            wides += wide;
+            const bool nearHeard = wide && t >= 5 * MIN;
+            if (check(r, FAR, -64, nearHeard ? everywhere : onChannel, nearHeard ? 3 : 2, t) == WifiRoam::MOVE)
+                movedAt = t;
+        }
+        assert(movedAt == 13 * MIN && wides == 2);
+    }
+    {
+        // A single access point at -67 for a day: about one all-channel scan an hour, no more.
+        WifiRoam r;
+        WifiRoam::Seen alone[] = {seen(NEAR, -67)};
         r.onConnected(NEAR, 0);
-        WifiRoam::Seen alone[] = {seen(NEAR, -75)};
-        WifiRoam::Seen other[] = {seen(NEAR, -75), seen(FAR, -80)};
-        assert(!r.wantWideScan(alone, 1, NEAR, 3 * MIN));          // healthy link: no
-        for (int i = 0; i < 3; i++) r.onPollRssi(-75);
-        assert(!r.wantWideScan(other, 2, NEAR, 3 * MIN));          // another node was heard
-        assert(r.wantWideScan(alone, 1, NEAR, 3 * MIN));           // weak and nothing else heard
-        assert(!r.wantWideScan(nullptr, 0, NEAR, 3 * MIN + 59 * MIN));  // not again within the hour
-        assert(r.wantWideScan(nullptr, 0, NEAR, 3 * MIN + 60 * MIN));
+        int wides = 0;
+        for (uint32_t t = 0; t < 24 * 60 * MIN; t += 1000) {
+            if (t % 2000 == 0) r.onPollRssi(-67);
+            if (r.due(t) == WifiRoam::NOT_DUE) continue;
+            wides += r.wantWideScan(alone, 1, NEAR, -67, t);
+            r.decide(NEAR, -67, alone, 1, t, nullptr, nullptr);
+        }
+        assert(wides >= 15 && wides <= 27);
     }
 
     // ---- one access point: keep looking, but slow down ----
