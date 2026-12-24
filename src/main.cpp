@@ -239,6 +239,7 @@ static void adsb_task(void*) {
     bool retainingEmptySnapshot = false;
     bool wasConnected = false;
     WifiRetry wifiRetry;                     // WiFi stays down: see wifi_retry.h
+    bool outageCleared = false;              // old contacts already cleared in this outage
     uint32_t lastPoll = 0;
     uint32_t nextWeatherAt = UINT32_MAX;       // armed five seconds after WiFi connects
     uint32_t nextWxRadarAt = UINT32_MAX;
@@ -295,6 +296,20 @@ static void adsb_task(void*) {
             Serial.printf("[wifi] still down after %u s (last reason %u, %s) -> connecting again%s\n",
                           (unsigned)(wifiRetry.downMs(millis()) / 1000), reason,
                           wifi_down_reason_name(reason), asked ? "" : " (request refused)");
+        }
+        // No data for minutes, whatever the cause: hours-old positions must not pass for live.
+        const uint32_t lastDataMs = g_lastFeedOkMs;
+        if (lastDataMs && millis() - lastDataMs > AC_OUTAGE_CLEAR_MS) {
+            if (!outageCleared && xSemaphoreTake(g_ac_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+                g_aircraft.clear();
+                g_acDirty = true;
+                xSemaphoreGive(g_ac_mutex);
+                outageCleared = true;
+                Serial.printf("[adsb] no data for %u s; clearing old contacts\n",
+                              (unsigned)(AC_OUTAGE_CLEAR_MS / 1000));
+            }
+        } else {
+            outageCleared = false;
         }
         // Self-heal: reboot at once for a fragmented internal heap starving TLS, and as a
         // last resort after ADSB_STUCK_HARD_MS whatever the heap says. Not for refusals or
