@@ -1867,8 +1867,10 @@ static void loop_pass() {
                 // IP + the active centre point (helps users verify what actually got saved)
                 snprintf(net, sizeof(net), "Configure at\ncapsuleradar.local\n%s  |  %.5f, %.5f",
                          WiFi.localIP().toString().c_str(), g_settings.homeLat, g_settings.homeLon);
-            else
+            else if (g_bootedIntoPortal)     // the setup network only runs when WiFi was missing at boot
                 snprintf(net, sizeof(net), "WiFi setup:\njoin CapsuleRadar-Setup");
+            else
+                snprintf(net, sizeof(net), "WiFi lost\nreconnecting...");
             ui_set_netinfo(net);
         }
         ui_set_feed_source(g_adsb.lastHost());   // Stats "Feed" line: who served the last data
