@@ -10,6 +10,7 @@
 #include "snapshot_gate.h"
 #include "feed_watchdog.h"
 #include "wifi_roam.h"                // move to a clearly stronger mesh node while connected
+#include "wifi_retry.h"               // ask for WiFi again when it stays down
 #include "route.h"
 #include "route_client.h"
 #include "photo.h"
@@ -218,12 +219,26 @@ static bool roam_check(WifiRoam &roam) {
 }
 
 
+// Why WiFi last dropped (a wifi_err_reason_t; 0 = no disconnect reported since the last join).
+// Written by the WiFi event task, printed by adsb_task: a drop makes one log line, not one per
+// failed attempt.
+static volatile uint8_t g_wifiDownReason = 0;
+
+static void on_wifi_disconnected(arduino_event_id_t, arduino_event_info_t info) {
+    g_wifiDownReason = info.wifi_sta_disconnected.reason;
+}
+
+static const char *wifi_down_reason_name(uint8_t reason) {
+    return reason ? WiFi.disconnectReasonName((wifi_err_reason_t)reason) : "none reported";
+}
+
 // ---- networking task (core 0): fetch + parse, never touches the display ----
 static void adsb_task(void*) {
     std::vector<Aircraft> fresh;
     AircraftSnapshotGate snapshotGate;
     bool retainingEmptySnapshot = false;
     bool wasConnected = false;
+    WifiRetry wifiRetry;                     // WiFi stays down: see wifi_retry.h
     uint32_t lastPoll = 0;
     uint32_t nextWeatherAt = UINT32_MAX;       // armed five seconds after WiFi connects
     uint32_t nextWxRadarAt = UINT32_MAX;
@@ -259,15 +274,27 @@ static void adsb_task(void*) {
             }
             g_roamHoldUntilMs = 0;               // the HUD shows the real state again
             roamMoveAt = 0;
+            g_wifiDownReason = 0;
             // mDNS + OTA are started on core 1 (loop) to keep all mDNS use on one core
         } else if (!conn && wasConnected) {
             roam.onDisconnected();
+            const uint8_t reason = g_wifiDownReason;
+            Serial.printf("[wifi] down (reason %u, %s)\n", reason, wifi_down_reason_name(reason));
         }
         wasConnected = conn;
         if (!conn && roamMoveAt && !roamRetried && millis() - roamMoveAt > WIFI_ROAM_RETRY_MS) {
             roamRetried = true;                  // our move hasn't come back: ask once more; after
             Serial.println("[wifi] roam: not back yet, reconnecting again");  // that the core's own
             WiFi.reconnect();                    // auto-reconnect handles it as any other drop
+        }
+        // The setup page has its own background retry in loop(); asking here too would only
+        // get in the way of its network scan.
+        if (!g_bootedIntoPortal && wifiRetry.due(conn, millis())) {
+            const uint8_t reason = g_wifiDownReason;
+            const bool asked = WiFi.reconnect();
+            Serial.printf("[wifi] still down after %u s (last reason %u, %s) -> connecting again%s\n",
+                          (unsigned)(wifiRetry.downMs(millis()) / 1000), reason,
+                          wifi_down_reason_name(reason), asked ? "" : " (request refused)");
         }
         // Self-heal: reboot at once for a fragmented internal heap starving TLS, and as a
         // last resort after ADSB_STUCK_HARD_MS whatever the heap says. Not for refusals or
@@ -1629,6 +1656,7 @@ void setup() {
         Serial.println("[wifi] config portal open - join 'CapsuleRadar-Setup' to set WiFi; UI stays live");
         g_bootedIntoPortal = true;   // saved WiFi may just not be up yet (car hotspot) -> loop() retries it
     }
+    WiFi.onEvent(on_wifi_disconnected, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 
     // --- OTA ---------------------------------------------------------------
     // ArduinoOTA is started from loop() once WiFi connects (see otaUp there).

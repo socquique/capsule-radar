@@ -267,6 +267,12 @@ static const float WEB_RANGE_KM[]   = {10.0f, 15.0f, 25.0f, 30.0f, 50.0f, 100.0f
 #define WIFI_ROAM_HUD_HOLD_MS     10000UL   // during our own move the HUD shows the pre-move state up to this long
 #define WIFI_ROAM_RETRY_MS        20000UL   // still not back this long after a move -> ask to connect once more
 
+// ---------- WiFi: reconnect fallback (src/wifi_retry.h) ----------
+// The core reconnects by itself after most drops, but not after every kind. Still down this
+// long after losing WiFi -> ask it to connect, then keep asking until it is back.
+#define WIFI_RETRY_FIRST_MS       60000UL
+#define WIFI_RETRY_PERIOD_MS      60000UL
+
 // A web-page update holds the 2.1's screen dark (display::holdDarkForUpdate); if no data has
 // arrived for this long (the browser or WiFi went away without an abort), the screen comes back.
 #define UPDATE_DARK_TIMEOUT_MS    15000UL
