@@ -28,7 +28,7 @@
   .radar { width: 92px; height: 92px; border-radius: 50%; border: 2px solid var(--green);
            position: relative; margin: 0 auto 14px; box-shadow: 0 0 22px rgba(29,255,134,.35); }
   .radar::before { content:""; position:absolute; inset:0; border-radius:50%;
-    background: conic-gradient(from 0deg, rgba(29,255,134,.55), transparent 60%); animation: spin 3.2s linear infinite; }
+    background: conic-gradient(from 0deg, transparent 40%, rgba(29,255,134,.55)); animation: spin 3.2s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .ver { color:var(--soft); font-size:13px; margin-top:14px; }
   .ver b { color: var(--green); }
