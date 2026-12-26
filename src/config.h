@@ -231,6 +231,7 @@ static const float WEB_RANGE_KM[]   = {10.0f, 15.0f, 25.0f, 30.0f, 50.0f, 100.0f
 // minute; a provider that stays dead while another one answers still waits the full gap.
 // The 429 spacing is not capped. See AdsbPacer::cooling().
 #define ADSB_SILENCE_OUTAGE_MAX_MS 10000UL
+#define ADSB_PORT_SKIP      32              // local ports to skip after a request with no answer (adsb_client.cpp)
 #define ADSB_FEED_STALE_MS     60000UL      // no successful fetch for this long -> HUD warning
 // The feed-stuck watchdog (FeedWatchdog in feed_watchdog.h) calls the feed stuck when WiFi
 // is up and no provider has answered for ADSB_STUCK_MS. It may then reboot only when the
