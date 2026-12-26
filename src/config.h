@@ -31,6 +31,7 @@ static const float WEB_RANGE_KM[]   = {10.0f, 15.0f, 25.0f, 30.0f, 50.0f, 100.0f
 #define POLL_INTERVAL_BATTERY_MS 5000      // slower polling when running on battery
 #define MOTION_INTERP       1              // 1 = glyphs glide between polls; 0 = snap to new pos
 #define AC_STALE_MS         15000          // keep the last contacts through brief empty feed responses
+#define AC_OUTAGE_CLEAR_MS  300000UL       // no data at all for this long (WiFi or feed down) -> clear the old contacts
 #define ALERT_FORGET_MS     (15UL * 60UL * 1000UL)  // "new" = not in range for this long (no re-ping on dropouts)
 #define ALERT_MEMORY_SLOTS  256            // aircraft the alerts remember (8 B each, in PSRAM); oldest reused
 #define ALERT_EMERG_REPING_MS (10UL * 60UL * 1000UL) // an emergency squawk pings again only after this long without one
@@ -266,6 +267,12 @@ static const float WEB_RANGE_KM[]   = {10.0f, 15.0f, 25.0f, 30.0f, 50.0f, 100.0f
 #define WIFI_ROAM_DEFER_MS        30000UL   // ...and is looked at again this much later
 #define WIFI_ROAM_HUD_HOLD_MS     10000UL   // during our own move the HUD shows the pre-move state up to this long
 #define WIFI_ROAM_RETRY_MS        20000UL   // still not back this long after a move -> ask to connect once more
+
+// ---------- WiFi: reconnect fallback (src/wifi_retry.h) ----------
+// The core reconnects by itself after most drops, but not after every kind. Still down this
+// long after losing WiFi -> ask it to connect, then keep asking until it is back.
+#define WIFI_RETRY_FIRST_MS       60000UL
+#define WIFI_RETRY_PERIOD_MS      60000UL
 
 // A web-page update holds the 2.1's screen dark (display::holdDarkForUpdate); if no data has
 // arrived for this long (the browser or WiFi went away without an abort), the screen comes back.

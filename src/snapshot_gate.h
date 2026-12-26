@@ -4,7 +4,8 @@
 
 // Prevent a single valid-but-empty feed response from clearing the radar.
 // Poll failures never reach this gate, so the last rendered snapshot is also
-// retained while the network is unavailable.
+// retained while the network is unavailable, until adsb_task clears it after
+// AC_OUTAGE_CLEAR_MS.
 class AircraftSnapshotGate {
 public:
     bool shouldPublish(bool hasAircraft, uint32_t nowMs, uint32_t emptyGraceMs) {

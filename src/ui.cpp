@@ -33,6 +33,7 @@ static lv_obj_t *s_photo = nullptr, *s_photoCredit = nullptr;   // aircraft phot
 static char s_lastRouteReq[12] = "";
 static lv_obj_t *s_hudWifi = nullptr, *s_hudCount = nullptr, *s_hudClock = nullptr, *s_hudBatt = nullptr, *s_hudDate = nullptr;
 static lv_obj_t *s_hudBars[4] = { nullptr, nullptr, nullptr, nullptr };   // WiFi signal-strength bars
+static lv_obj_t *s_hudNoWifi = nullptr;   // red X over the two tall bars while WiFi is down
 static lv_obj_t *s_list = nullptr;
 static lv_obj_t *s_statsLbl = nullptr;
 static lv_obj_t *s_statsNet = nullptr;
@@ -494,12 +495,19 @@ void ui_set_status(bool wifiUp, bool feedOk, int rssi, const char *clock) {
     else if (rssi >= -67) level = 3;   // good
     else if (rssi >= -75) level = 2;   // ok
     else                  level = 1;   // weak (connected but marginal)
-    // colour: red = no WiFi, amber = connected but feed stale (no fresh data), white = healthy
-    const lv_color_t col = !wifiUp ? UI_EMERG : (feedOk ? UI_INK : lv_color_hex(0xFFB23C));
+    // colour: amber = connected but feed stale (no fresh data), white = healthy.
+    // No WiFi: a red X in place of the two tall bars. Four red bars could pass for a signal
+    // reading, and there is no room beside the bars once the GPS icon shows.
+    const lv_color_t col = (wifiUp && !feedOk) ? lv_color_hex(0xFFB23C) : UI_INK;
     for (int i = 0; i < 4; ++i) {
         if (!s_hudBars[i]) continue;
         lv_obj_set_style_bg_color(s_hudBars[i], col, 0);
-        lv_obj_set_style_bg_opa(s_hudBars[i], (i < level) ? LV_OPA_COVER : 45, 0);
+        const lv_opa_t opa = !wifiUp ? (i < 2 ? 90 : LV_OPA_TRANSP) : (i < level ? LV_OPA_COVER : 45);
+        lv_obj_set_style_bg_opa(s_hudBars[i], opa, 0);
+    }
+    if (s_hudNoWifi) {
+        if (wifiUp) lv_obj_add_flag(s_hudNoWifi, LV_OBJ_FLAG_HIDDEN);
+        else        lv_obj_clear_flag(s_hudNoWifi, LV_OBJ_FLAG_HIDDEN);
     }
     if (s_hudClock && clock) lv_label_set_text(s_hudClock, clock);
 }
@@ -1290,6 +1298,12 @@ void ui_create(void) {
         lv_obj_set_style_bg_opa(s_hudBars[i], LV_OPA_COVER, 0);
         lv_obj_clear_flag(s_hudBars[i], LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     }
+    s_hudNoWifi = lv_label_create(s_hudWifi);
+    lv_obj_set_style_text_font(s_hudNoWifi, &lv_font_montserrat_14, 0);   // the bars don't grow with large text either
+    lv_obj_set_style_text_color(s_hudNoWifi, UI_EMERG, 0);
+    lv_label_set_text(s_hudNoWifi, LV_SYMBOL_CLOSE);
+    lv_obj_align(s_hudNoWifi, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_add_flag(s_hudNoWifi, LV_OBJ_FLAG_HIDDEN);
 
     s_hudGps = lv_label_create(s_tileRadar);     // GPS satellite icon (between WiFi bars and count)
     lv_obj_set_style_text_font(s_hudGps, F14(), 0);
