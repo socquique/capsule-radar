@@ -179,6 +179,15 @@ int main() {
         assert(!r.averageRssi(&avg));
     }
     {
+        // Still the last 3 polls after hours on the same link, not just the first few minutes.
+        WifiRoam r;
+        r.onConnected(NEAR, 0);
+        for (int i = 0; i < 2000; i++) r.onPollRssi(-30);
+        for (int i = 0; i < 3; i++) r.onPollRssi(-80);
+        float avg;
+        assert(r.averageRssi(&avg) && avg == -80.0f && r.weak());
+    }
+    {
         // A join long after the last check still waits the 2 min gap before a weak check.
         WifiRoam r;
         r.onConnected(NEAR, 0);

@@ -73,8 +73,9 @@ public:
 
     // RSSI after each feed poll; the last 3 feed the weak-signal trigger.
     void onPollRssi(int rssi) {
-        _samples[_nSamples % 3] = rssi;
-        if (_nSamples < 255) _nSamples++;
+        _samples[_slot] = rssi;
+        _slot = (_slot + 1) % 3;
+        if (_nSamples < 3) _nSamples++;
     }
 
     bool weak() const {
@@ -195,5 +196,6 @@ private:
     uint32_t _lastMoveMs = 0;
     uint32_t _periodMs = WIFI_ROAM_PERIOD_MS;
     int      _samples[3] = {0, 0, 0};
-    uint8_t  _nSamples = 0;
+    uint8_t  _slot = 0;                  // where the next sample goes, over the oldest one
+    uint8_t  _nSamples = 0;              // samples since the join, up to 3
 };
