@@ -47,6 +47,27 @@ static unsigned freeStalledConnections() {
     return n;
 }
 
+// lwIP numbers our end of each new connection in order: 49152 to 65534, then round again.
+// We open one per request, so a lap takes about 9.6 hours. Some broadband providers block a
+// few of those ports (one example: https://about.att.com/sites/broadband/network). A run of 20
+// of them, met one timeout at a time, stalled the feed for over 3 minutes every lap.
+//
+// So after a request that got no answer, move on by ADSB_PORT_SKIP ports. Binding a new
+// connection to "any port" takes the next one, and closing it unused sends nothing. If the
+// failure had another cause, skipping does no harm. Returns the last port skipped, 0 if none.
+static unsigned skipLocalPorts() {
+    unsigned last = 0;
+    LOCK_TCPIP_CORE();
+    for (int i = 0; i < ADSB_PORT_SKIP; ++i) {
+        struct tcp_pcb* p = tcp_new();
+        if (!p) break;
+        if (tcp_bind(p, IP_ANY_TYPE, 0) == ERR_OK) last = p->local_port;
+        tcp_close(p);   // never connected: just frees it
+    }
+    UNLOCK_TCPIP_CORE();
+    return last;
+}
+
 // Parse the JSON in PSRAM, not internal RAM. Otherwise the per-poll JSON alloc/free
 // churn fragments the internal heap and, after a while, mbedTLS can't find a large
 // enough contiguous block for the TLS handshake (-32512), freezing the feed.
@@ -239,6 +260,8 @@ bool AdsbClient::fetchFrom(int slot, std::vector<Aircraft>& out) {
         if (code <= 0) {
             const unsigned freed = freeStalledConnections();
             if (freed) Serial.printf("[adsb] reset %u stalled connection%s\n", freed, freed == 1 ? "" : "s");
+            const unsigned port = skipLocalPorts();
+            if (port) Serial.printf("[adsb] skipped local ports up to %u\n", port);
         }
         return false;
     }
