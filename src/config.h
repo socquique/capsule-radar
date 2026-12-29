@@ -259,7 +259,9 @@ static const float WEB_RANGE_KM[]   = {10.0f, 15.0f, 25.0f, 30.0f, 50.0f, 100.0f
 #define WIFI_ROAM_ALONE_CHECKS    3         // this many checks in a row hear no other node -> 20, then 40 min
 #define WIFI_ROAM_WEAK_DBM        -70       // average of the last 3 feed polls below this -> look sooner
 #define WIFI_ROAM_WEAK_GAP_MS     120000UL  // ...but no more often than every 2 min
-#define WIFI_ROAM_WIDE_GAP_MS    3600000UL  // all-channel scan (weak link, no other node heard) at most hourly
+#define WIFI_ROAM_WIDE_DBM        -60       // average below this and no move on this channel -> scan every channel
+#define WIFI_ROAM_WIDE_SOON       3         // the first this many after a join may be WIFI_ROAM_PERIOD_MS apart
+#define WIFI_ROAM_WIDE_GAP_MS    3600000UL  // ...then at most hourly
 #define WIFI_ROAM_MARGIN_DB       10        // move only to a node at least this much stronger
 #define WIFI_ROAM_MIN_DBM         -65       // ...and at least this strong
 #define WIFI_ROAM_MOVE_GAP_MS     600000UL  // at most one move per 10 min

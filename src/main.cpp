@@ -175,7 +175,8 @@ static bool roam_check(WifiRoam &roam) {
                                   (uint8_t)WiFi.channel(), ssid.c_str());
     int k = n > 0 ? roam_collect(n, ssid, seen, 8) : 0;
     bool wide = false;
-    if (n >= 0 && roam.wantWideScan(seen, k, cur, millis())) {   // weak link, nobody else on this channel
+    // Every channel takes almost 3 s, so not while someone is using the radar.
+    if (n >= 0 && !g_uiInUse && roam.wantWideScan(seen, k, cur, curRssi, millis())) {
         WiFi.scanDelete();
         n = WiFi.scanNetworks(false, false, false, WIFI_ROAM_SCAN_MS_PER_CHAN, 0, ssid.c_str());
         k = n > 0 ? roam_collect(n, ssid, seen, 8) : 0;
