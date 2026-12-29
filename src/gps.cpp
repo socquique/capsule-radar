@@ -225,6 +225,30 @@ static void gps_settle(uint32_t ms) {
     while (millis() - t0 < ms) { s_idleHook(); delay(1); }
 }
 
+// The read of the NMEA bytes itself: at 100 kHz, 800 bytes take about 70 ms, long enough to
+// see the sweep pause. A small task (core 0) waits for the I2C driver instead, and this one
+// keeps drawing until it is done. Still one transaction with the bus to itself: the caller
+// stays here, and the idle hook must not touch I2C. Without the task or a hook it blocks
+// here, as before.
+static TaskHandle_t      s_readTask = nullptr;
+static SemaphoreHandle_t s_readDone = nullptr;
+static volatile size_t   s_readWant = 0;
+static volatile int      s_readGot  = 0;
+static void gps_read_task(void *) {
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        s_readGot = (int)Wire.requestFrom((uint8_t)GPS_ADDR_R, (size_t)s_readWant);
+        xSemaphoreGive(s_readDone);
+    }
+}
+static int gps_request(size_t want) {
+    if (!s_readTask || !s_idleHook) return (int)Wire.requestFrom((uint8_t)GPS_ADDR_R, want);
+    s_readWant = want;
+    xTaskNotifyGive(s_readTask);
+    while (xSemaphoreTake(s_readDone, pdMS_TO_TICKS(1)) != pdTRUE) s_idleHook();   // ends: Wire times out
+    return s_readGot;
+}
+
 // The touch panel goes unread for a whole drain (~0.3 s), so a drain does not start while
 // the screen is in use: within GPS_TOUCH_QUIET_MS of the last touch it waits, but never
 // past GPS_DEFER_MAX_MS since the last drain, and only once the module has acked its whole
@@ -286,7 +310,7 @@ static int gps_drain(bool recovering) {
 
     // 3) read straight into the NMEA parser (no Wire.setBufferSize here — see file header)
     gps_settle(GPS_SETTLE_MS);
-    const int got = Wire.requestFrom((uint8_t)GPS_ADDR_R, (size_t)want);
+    const int got = gps_request(want);
     for (int i = 0; i < got; ++i) {
         const char c = (char)Wire.read();
         gps_scan_ack(c);
@@ -318,7 +342,12 @@ bool gps_begin() {
                           (unsigned long)(millis() - t0));
         }
     }
-    if (s_present) Wire.setBufferSize(GPS_BUF);       // sized ONCE; never resized at runtime
+    if (s_present) {
+        Wire.setBufferSize(GPS_BUF);                  // sized ONCE; never resized at runtime
+        s_readDone = xSemaphoreCreateBinary();
+        if (s_readDone && xTaskCreatePinnedToCore(gps_read_task, "gps_read", 3072, nullptr, 2, &s_readTask, 0) != pdPASS)
+            s_readTask = nullptr;                     // no task: the read blocks, as before
+    }
     s_lastDataMs = millis();                          // stall timer starts now
     Serial.printf("[gps] LC76G %s\n", s_present ? "detected on I2C" : "not present");
     return s_present;
