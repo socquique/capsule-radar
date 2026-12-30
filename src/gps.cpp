@@ -34,8 +34,9 @@
 // Touch goes unread for a whole drain (0.3-0.4 s), so every 2 s about one first tap in five
 // landed in one. Once the module has acked the GGA+RMC trim (GPS_CFG_BODIES) it sends only
 // about 160 bytes a second, so a slower drain still empties it: about 800 bytes every 5 s.
-// Back to GPS_POLL_MS while the output is untrimmed, a drain got no answer, or a drain came
-// back full (more is waiting, for example a module that restarted by itself).
+// Back to GPS_POLL_MS while the output is untrimmed, a drain got no answer or did not get
+// the bytes it asked for, or a drain came back full (more is waiting, for example a module
+// that restarted by itself).
 #define GPS_POLL_TRIMMED_MS 5000
 // The drain runs on the SAME core that serves the config web page, and a module that is
 // absent, antenna-less or wedged makes every drain walk its slowest path (I2C timeouts,
@@ -84,6 +85,7 @@ static bool        s_present = false;
 static TinyGPSPlus s_gps;
 static uint8_t     s_deadDrains = 0;   // consecutive drains where the module never answered
 static bool        s_full = false;     // the last drain filled the buffer: more is waiting
+static bool        s_short = false;    // the last drain got an answer, but not the bytes it asked for
 static uint32_t    s_lastDataMs = 0;   // last drain that returned NMEA bytes
 static uint32_t    s_lastResetMs = 0;
 static uint32_t    s_settleUntil = 0;  // no drains before this (module booting after a reset)
@@ -287,6 +289,7 @@ static bool gps_query_len(uint32_t *avail, int tries) {
 // the un-stick reads and be more patient; the healthy path skips them and only falls
 // back to them if the quick length query fails.
 static int gps_drain(bool recovering) {
+    s_short = false;
     uint32_t avail = 0;
     bool answered = false;
     if (recovering) {
@@ -301,6 +304,7 @@ static int gps_drain(bool recovering) {
 
     // 2) ask for at most one bufferful; the command echoes the count we will read.
     const uint32_t want = avail < GPS_READ_MAX ? avail : GPS_READ_MAX;
+    s_short = true;                                    // until the bytes are in
     const uint8_t cmd[8] = { 0x00, 0x20, 0x51, 0xAA,
                              (uint8_t)want, (uint8_t)(want >> 8),
                              (uint8_t)(want >> 16), (uint8_t)(want >> 24) };
@@ -311,6 +315,7 @@ static int gps_drain(bool recovering) {
     // 3) read straight into the NMEA parser (no Wire.setBufferSize here — see file header)
     gps_settle(GPS_SETTLE_MS);
     const int got = gps_request(want);
+    s_short = got < (int)want;
     for (int i = 0; i < got; ++i) {
         const char c = (char)Wire.read();
         gps_scan_ack(c);
@@ -364,7 +369,7 @@ void gps_poll() {
     // How much it emits is what counts, so a trimmed output is drained less often.
     // Exception: a module that is not answering AT ALL has nothing to overflow — hammering
     // it just blocks this core (and the config web page) on I2C timeouts, so back off.
-    const bool trimmed = s_cfgAcks >= GPS_CFG_N && s_deadDrains == 0 && !s_full;
+    const bool trimmed = s_cfgAcks >= GPS_CFG_N && s_deadDrains == 0 && !s_full && !s_short;
     const uint32_t interval = (s_deadDrains >= GPS_DEAD_TO_BACKOFF) ? GPS_POLL_DEAD_MS
                               : trimmed ? GPS_POLL_TRIMMED_MS : GPS_POLL_MS;
     if (last != 0 && now - last < interval) return;
