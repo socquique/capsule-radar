@@ -97,6 +97,8 @@ static uint32_t    s_cfgSentMs = 0;
 static uint8_t     s_cfgAcks = 0;      // "$PAIR001,062,0" (success) replies seen since the last send
 static uint8_t     s_ackPos = 0;       // matcher state for those replies in the NMEA stream
 
+static void gps_settle(uint32_t ms);   // a wait that keeps the screen drawing, see below
+
 // ---------- hardware reset via the TCA9554 (1.75 board) ----------
 #ifdef I2C_ADDR_EXPANDER
 static bool exp_read(uint8_t reg, uint8_t *v) {
@@ -124,7 +126,7 @@ static bool gps_hw_reset() {
     // release proves the module's pull-up took it back. Logged every reset.
     uint8_t in = 0xFF;
     const bool lowOk = exp_read(0x00, &in) && !(in & bit);
-    delay(GPS_RESET_PULSE_MS);
+    gps_settle(GPS_RESET_PULSE_MS);
     bool released = false;                            // never leave RESET asserted: that would kill GPS
     for (int t = 0; t < 3 && !released; ++t) released = exp_write(0x03, cfg | bit);
     delay(2);
@@ -166,7 +168,7 @@ static void gps_scan_ack(char c) {
 static bool gps_write(const uint8_t *data, uint32_t len) {
     Wire.beginTransmission(GPS_ADDR_W); Wire.write(QFREE, sizeof(QFREE));
     if (Wire.endTransmission() != 0) return false;
-    delay(GPS_SETTLE_MS);
+    gps_settle(GPS_SETTLE_MS);
     if (Wire.requestFrom((uint8_t)GPS_ADDR_R, (uint8_t)4) != 4) return false;
     uint32_t room = (uint32_t)Wire.read();
     room |= (uint32_t)Wire.read() << 8;
@@ -178,10 +180,10 @@ static bool gps_write(const uint8_t *data, uint32_t len) {
     }
     const uint8_t cw[8] = { 0x00, 0x10, 0x53, 0xAA,
                             (uint8_t)len, (uint8_t)(len >> 8), (uint8_t)(len >> 16), (uint8_t)(len >> 24) };
-    delay(GPS_SETTLE_MS);
+    gps_settle(GPS_SETTLE_MS);
     Wire.beginTransmission(GPS_ADDR_W); Wire.write(cw, sizeof(cw));
     if (Wire.endTransmission() != 0) return false;
-    delay(GPS_SETTLE_MS);
+    gps_settle(GPS_SETTLE_MS);
     Wire.beginTransmission(GPS_ADDR_DW); Wire.write(data, len);
     return Wire.endTransmission() == 0;
 }
