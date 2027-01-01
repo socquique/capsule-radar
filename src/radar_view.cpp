@@ -1172,6 +1172,10 @@ void init(void *lv_parent) {
 
 void update(const std::vector<Aircraft> &aircraft, const RadarSettings &s) {
     static std::vector<AcDraw> out;         // reused across polls (no per-poll allocation)
+    // Full size from the start, for both lists (they swap below). Growing step by step, they
+    // stay in scarce internal RAM up to 32 aircraft; at full size malloc puts them in PSRAM.
+    out.reserve(ADSB_MAX_AIRCRAFT);         // no-op after the first poll
+    s_acs.reserve(ADSB_MAX_AIRCRAFT);
     out.clear();
     const float R = (float)RADAR_R_OUTER_PX;
     ++s_flowGen;                            // one tick per poll; flow segments age in these units
