@@ -1671,6 +1671,10 @@ void setup() {
     } else {
         Serial.println("[wifi] config portal open - join 'CapsuleRadar-Setup' to set WiFi; UI stays live");
         g_bootedIntoPortal = true;   // saved WiFi may just not be up yet (car hotspot) -> loop() retries it
+        // Left on, auto-reconnect keeps the STA scanning for the saved network non-stop, hopping
+        // the portal off its channel so phones never see it. loop() retries in short attempts instead.
+        WiFi.setAutoReconnect(false);
+        WiFi.disconnect(false, false);
     }
     WiFi.onEvent(on_wifi_disconnected, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 
@@ -1787,13 +1791,25 @@ static void loop_pass() {
     // reboot: WiFiManager's portal server doesn't hand port 80 / mDNS over cleanly).
     if (g_bootedIntoPortal && !g_rebootAtMs) {
         static uint32_t lastRetry = 0;
+        static bool attempting = false;
+        // Each WiFi.begin() scans every channel, taking the portal off the air for a moment:
+        // never do it while a phone is on the portal.
+        static int lastClients = -1;
+        const int clients = WiFi.softAPgetStationNum();
+        if (clients != lastClients) { Serial.printf("[wifi] portal clients: %d\n", clients); lastClients = clients; }
         if (WiFi.status() == WL_CONNECTED) {
             Serial.println("[wifi] saved network appeared -> restarting for a clean start");
             g_rebootAtMs = millis() + 800;
-        } else if (millis() - lastRetry > 20000UL && g_wm.getWiFiIsSaved()) {
+        } else if (clients == 0 && millis() - lastRetry > 20000UL && g_wm.getWiFiIsSaved()) {
             lastRetry = millis();
+            attempting = true;
             Serial.println("[wifi] retrying saved network in the background...");
             WiFi.begin();                     // uses the stored credentials
+        } else if (attempting && millis() - lastRetry > 6000UL) {
+            // An unanswered begin() keeps the STA scanning forever, hopping the portal's channel
+            // so phones never see it. End each attempt, keeping the saved credentials.
+            attempting = false;
+            WiFi.disconnect(false, false);
         }
     }
 
