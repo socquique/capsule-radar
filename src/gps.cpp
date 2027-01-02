@@ -31,6 +31,13 @@
 #define GPS_BUF         4160       // fixed Wire RX buffer (>= GPS_READ_MAX); set once, never resized
 #define GPS_POLL_MS     2000       // continuous drain cadence, fix or no fix — same blocking
                                    //   hitch users already had pre-fix, now just permanent
+// Touch goes unread for a whole drain (0.3-0.4 s), so every 2 s about one first tap in five
+// landed in one. Once the module has acked the GGA+RMC trim (GPS_CFG_BODIES) it sends only
+// about 160 bytes a second, so a slower drain still empties it: about 800 bytes every 5 s.
+// Back to GPS_POLL_MS while the output is untrimmed, a drain got no answer or did not get
+// the bytes it asked for, or a drain came back full (more is waiting, for example a module
+// that restarted by itself).
+#define GPS_POLL_TRIMMED_MS 5000
 // The drain runs on the SAME core that serves the config web page, and a module that is
 // absent, antenna-less or wedged makes every drain walk its slowest path (I2C timeouts,
 // retries) — several BLOCKED seconds out of every two, which reads as "the web page will
@@ -77,6 +84,8 @@ static const uint8_t QFREE[8] = { 0x04, 0x00, 0x51, 0xAA, 0x04, 0x00, 0x00, 0x00
 static bool        s_present = false;
 static TinyGPSPlus s_gps;
 static uint8_t     s_deadDrains = 0;   // consecutive drains where the module never answered
+static bool        s_full = false;     // the last drain filled the buffer: more is waiting
+static bool        s_short = false;    // the last drain got an answer, but not the bytes it asked for
 static uint32_t    s_lastDataMs = 0;   // last drain that returned NMEA bytes
 static uint32_t    s_lastResetMs = 0;
 static uint32_t    s_settleUntil = 0;  // no drains before this (module booting after a reset)
@@ -87,6 +96,8 @@ static uint8_t     s_cfgWritesBoot = 0; // sentence-config writes since boot (se
 static uint32_t    s_cfgSentMs = 0;
 static uint8_t     s_cfgAcks = 0;      // "$PAIR001,062,0" (success) replies seen since the last send
 static uint8_t     s_ackPos = 0;       // matcher state for those replies in the NMEA stream
+
+static void gps_settle(uint32_t ms);   // a wait that keeps the screen drawing, see below
 
 // ---------- hardware reset via the TCA9554 (1.75 board) ----------
 #ifdef I2C_ADDR_EXPANDER
@@ -115,7 +126,7 @@ static bool gps_hw_reset() {
     // release proves the module's pull-up took it back. Logged every reset.
     uint8_t in = 0xFF;
     const bool lowOk = exp_read(0x00, &in) && !(in & bit);
-    delay(GPS_RESET_PULSE_MS);
+    gps_settle(GPS_RESET_PULSE_MS);
     bool released = false;                            // never leave RESET asserted: that would kill GPS
     for (int t = 0; t < 3 && !released; ++t) released = exp_write(0x03, cfg | bit);
     delay(2);
@@ -157,7 +168,7 @@ static void gps_scan_ack(char c) {
 static bool gps_write(const uint8_t *data, uint32_t len) {
     Wire.beginTransmission(GPS_ADDR_W); Wire.write(QFREE, sizeof(QFREE));
     if (Wire.endTransmission() != 0) return false;
-    delay(GPS_SETTLE_MS);
+    gps_settle(GPS_SETTLE_MS);
     if (Wire.requestFrom((uint8_t)GPS_ADDR_R, (uint8_t)4) != 4) return false;
     uint32_t room = (uint32_t)Wire.read();
     room |= (uint32_t)Wire.read() << 8;
@@ -169,10 +180,10 @@ static bool gps_write(const uint8_t *data, uint32_t len) {
     }
     const uint8_t cw[8] = { 0x00, 0x10, 0x53, 0xAA,
                             (uint8_t)len, (uint8_t)(len >> 8), (uint8_t)(len >> 16), (uint8_t)(len >> 24) };
-    delay(GPS_SETTLE_MS);
+    gps_settle(GPS_SETTLE_MS);
     Wire.beginTransmission(GPS_ADDR_W); Wire.write(cw, sizeof(cw));
     if (Wire.endTransmission() != 0) return false;
-    delay(GPS_SETTLE_MS);
+    gps_settle(GPS_SETTLE_MS);
     Wire.beginTransmission(GPS_ADDR_DW); Wire.write(data, len);
     return Wire.endTransmission() == 0;
 }
@@ -218,13 +229,37 @@ static void gps_settle(uint32_t ms) {
     while (millis() - t0 < ms) { s_idleHook(); delay(1); }
 }
 
+// The read of the NMEA bytes itself: at 100 kHz, 800 bytes take about 70 ms, long enough to
+// see the sweep pause. A small task (core 0) waits for the I2C driver instead, and this one
+// keeps drawing until it is done. Still one transaction with the bus to itself: the caller
+// stays here, and the idle hook must not touch I2C. Without the task or a hook it blocks
+// here, as before.
+static TaskHandle_t      s_readTask = nullptr;
+static SemaphoreHandle_t s_readDone = nullptr;
+static volatile size_t   s_readWant = 0;
+static volatile int      s_readGot  = 0;
+static void gps_read_task(void *) {
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        s_readGot = (int)Wire.requestFrom((uint8_t)GPS_ADDR_R, (size_t)s_readWant);
+        xSemaphoreGive(s_readDone);
+    }
+}
+static int gps_request(size_t want) {
+    if (!s_readTask || !s_idleHook) return (int)Wire.requestFrom((uint8_t)GPS_ADDR_R, want);
+    s_readWant = want;
+    xTaskNotifyGive(s_readTask);
+    while (xSemaphoreTake(s_readDone, pdMS_TO_TICKS(1)) != pdTRUE) s_idleHook();   // ends: Wire times out
+    return s_readGot;
+}
+
 // The touch panel goes unread for a whole drain (~0.3 s), so a drain does not start while
 // the screen is in use: within GPS_TOUCH_QUIET_MS of the last touch it waits, but never
 // past GPS_DEFER_MAX_MS since the last drain, and only once the module has acked its whole
-// GGA+RMC trim (a few hundred bytes in that time, far under GPS_READ_MAX: no overflow, #24).
+// GGA+RMC trim (about 1600 bytes in that time, well under GPS_READ_MAX: no overflow, #24).
 // Untrimmed output (no reset line, or the config gave up) is never held back.
 #define GPS_TOUCH_QUIET_MS  1500
-#define GPS_DEFER_MAX_MS    6000
+#define GPS_DEFER_MAX_MS    10000
 static uint32_t (*s_touchAge)() = nullptr;
 void gps_set_touch_age_fn(uint32_t (*fn)()) { s_touchAge = fn; }
 
@@ -256,6 +291,7 @@ static bool gps_query_len(uint32_t *avail, int tries) {
 // the un-stick reads and be more patient; the healthy path skips them and only falls
 // back to them if the quick length query fails.
 static int gps_drain(bool recovering) {
+    s_short = false;
     uint32_t avail = 0;
     bool answered = false;
     if (recovering) {
@@ -270,6 +306,7 @@ static int gps_drain(bool recovering) {
 
     // 2) ask for at most one bufferful; the command echoes the count we will read.
     const uint32_t want = avail < GPS_READ_MAX ? avail : GPS_READ_MAX;
+    s_short = true;                                    // until the bytes are in
     const uint8_t cmd[8] = { 0x00, 0x20, 0x51, 0xAA,
                              (uint8_t)want, (uint8_t)(want >> 8),
                              (uint8_t)(want >> 16), (uint8_t)(want >> 24) };
@@ -279,7 +316,8 @@ static int gps_drain(bool recovering) {
 
     // 3) read straight into the NMEA parser (no Wire.setBufferSize here — see file header)
     gps_settle(GPS_SETTLE_MS);
-    const int got = Wire.requestFrom((uint8_t)GPS_ADDR_R, (size_t)want);
+    const int got = gps_request(want);
+    s_short = got < (int)want;
     for (int i = 0; i < got; ++i) {
         const char c = (char)Wire.read();
         gps_scan_ack(c);
@@ -311,7 +349,12 @@ bool gps_begin() {
                           (unsigned long)(millis() - t0));
         }
     }
-    if (s_present) Wire.setBufferSize(GPS_BUF);       // sized ONCE; never resized at runtime
+    if (s_present) {
+        Wire.setBufferSize(GPS_BUF);                  // sized ONCE; never resized at runtime
+        s_readDone = xSemaphoreCreateBinary();
+        if (s_readDone && xTaskCreatePinnedToCore(gps_read_task, "gps_read", 3072, nullptr, 2, &s_readTask, 0) != pdPASS)
+            s_readTask = nullptr;                     // no task: the read blocks, as before
+    }
     s_lastDataMs = millis();                          // stall timer starts now
     Serial.printf("[gps] LC76G %s\n", s_present ? "detected on I2C" : "not present");
     return s_present;
@@ -325,12 +368,15 @@ void gps_poll() {
     const uint32_t now = millis();
     // Same cadence with or without a fix: the module never stops emitting NMEA, so WE must
     // never stop draining it, or its queue overflows and it wedges until power-cycled (#24).
+    // How much it emits is what counts, so a trimmed output is drained less often.
     // Exception: a module that is not answering AT ALL has nothing to overflow — hammering
     // it just blocks this core (and the config web page) on I2C timeouts, so back off.
-    const uint32_t interval = (s_deadDrains >= GPS_DEAD_TO_BACKOFF) ? GPS_POLL_DEAD_MS : GPS_POLL_MS;
+    const bool trimmed = s_cfgAcks >= GPS_CFG_N && s_deadDrains == 0 && !s_full && !s_short;
+    const uint32_t interval = (s_deadDrains >= GPS_DEAD_TO_BACKOFF) ? GPS_POLL_DEAD_MS
+                              : trimmed ? GPS_POLL_TRIMMED_MS : GPS_POLL_MS;
     if (last != 0 && now - last < interval) return;
     if ((int32_t)(now - s_settleUntil) < 0) return;              // still booting after a reset
-    if (s_cfgAcks >= GPS_CFG_N && s_touchAge && s_touchAge() < GPS_TOUCH_QUIET_MS &&
+    if (s_cfgAcks >= GPS_CFG_N && !s_full && s_touchAge && s_touchAge() < GPS_TOUCH_QUIET_MS &&
         last != 0 && now - last < GPS_DEFER_MAX_MS) return;      // the screen is in use
     last = now;
 
@@ -349,6 +395,7 @@ void gps_poll() {
     Wire.setClock(GPS_I2C_HZ); Wire.setTimeOut(GPS_TIMEOUT_MS);   // LC76G read path: 100 kHz + tolerate clock-stretch
     const int got = gps_drain(s_deadDrains > 0);
     if (got > 0) s_lastDataMs = now;
+    s_full = got >= GPS_READ_MAX;
     // Trim the output once the module is streaming again (bytes arriving = it's up and parsing).
     if (s_needCfg) {
         if (s_cfgAcks >= GPS_CFG_N) {
