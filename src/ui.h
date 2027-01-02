@@ -20,6 +20,7 @@ void ui_set_netinfo(const char *line);  // stats view footer: how to reach the c
 void ui_set_feed_source(const char *host);  // Stats "Feed" line: which ADS-B provider served the last data
 void ui_set_gps(int state, int sats, float altM);   // GPS indicator: state 0=off/hidden 1=acquiring 2=fix; HUD icon + Stats line (altM = GPS altitude, NAN if unknown)
 void ui_splash_show(void);  // branded boot splash (auto-fades, covers init time)
+void ui_splash_text(const char *text);   // status line under the tagline ("" clears it)
 void ui_set_range_cb(void (*cb)(float km));  // on-screen zoom button -> notify main
 void ui_apply_theme(void);                   // retint the radar tile's range button to the active theme
 void ui_set_range_km(float km);              // update the zoom button label / sync the cycle

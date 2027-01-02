@@ -1164,7 +1164,9 @@ int  ui_bench_view(void) { return active_view_index(); }
 
 // ------------------------------------------------------------------- splash
 static void splash_fade_cb(void *obj, int32_t v) { lv_obj_set_style_opa((lv_obj_t *)obj, (lv_opa_t)v, 0); }
-static void splash_del_cb(lv_anim_t *a) { lv_obj_del((lv_obj_t *)a->var); }
+static lv_obj_t *s_splashStatus = nullptr;
+static void splash_del_cb(lv_anim_t *a) { s_splashStatus = nullptr; lv_obj_del((lv_obj_t *)a->var); }
+void ui_splash_text(const char *text) { if (s_splashStatus) lv_label_set_text(s_splashStatus, text); }
 
 static void splash_dismiss_cb(lv_timer_t *t) {
     lv_obj_t *cont = (lv_obj_t *)t->user_data;
@@ -1221,6 +1223,12 @@ void ui_splash_show(void) {
     lv_obj_set_style_text_font(sub, F14(), 0);
     lv_obj_set_style_text_color(sub, UI_SOFT, 0);
     lv_obj_align(sub, LV_ALIGN_CENTER, 0, 150);
+
+    s_splashStatus = lv_label_create(cont);
+    lv_label_set_text(s_splashStatus, "");
+    lv_obj_set_style_text_font(s_splashStatus, F14(), 0);
+    lv_obj_set_style_text_color(s_splashStatus, UI_SOFT, 0);
+    lv_obj_align(s_splashStatus, LV_ALIGN_CENTER, 0, 178);
 
     lv_timer_t *t = lv_timer_create(splash_dismiss_cb, 2200, cont);   // hold, then fade out
     lv_timer_set_repeat_count(t, 1);

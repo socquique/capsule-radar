@@ -1666,6 +1666,13 @@ void setup() {
         g_rebootAtMs = millis() + 2500;   // let the portal deliver its 'saved' page first
     });
     wifi_prefer_strongest_ap();
+    // autoConnect() blocks while it looks for the saved network, for up to 60 s by default, and
+    // nothing is drawn until loop() runs. Joining takes about 4 s, and loop() keeps trying in the
+    // background, so stop after 30 s, and draw the splash once first: no black screen.
+    g_wm.setConnectTimeout(30);
+    if (g_wm.getWiFiIsSaved()) ui_splash_text("Connecting to WiFi");
+    applyBrightness();   // the saved brightness, not display::begin()'s default
+    display::loop();
     if (g_wm.autoConnect("CapsuleRadar-Setup")) {
         Serial.println("[wifi] connected");
     } else {
@@ -1676,6 +1683,7 @@ void setup() {
         WiFi.setAutoReconnect(false);
         WiFi.disconnect(false, false);
     }
+    ui_splash_text("");
     WiFi.onEvent(on_wifi_disconnected, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 
     // --- OTA ---------------------------------------------------------------
