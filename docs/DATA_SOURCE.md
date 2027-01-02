@@ -125,6 +125,32 @@ The exception is adsb.lol, which now refuses HTTP/1.0 with `426 Upgrade Required
 ### Not used: OpenSky
 Now requires OAuth2 client-credentials and has tighter anonymous limits — awkward for an always-on embedded device. Keep as a documented alternative only.
 
+## Routes (detail card): adsb.im
+Tapping a plane looks up its route:
+`POST http://adsb.im/api/0/routeset` with `{"planes":[{"callsign":"KLM1539","lat":39.43,"lng":-0.5}]}`
+(the route service tar1090 uses). The answer is a JSON array, one entry per plane asked about:
+`callsign`, `plausible`, and `_airports` (each stop's `iata`, `name`, `location`, `lat`, `lon`).
+The routes come from the [vradarserver standing data](https://github.com/vradarserver/standing-data),
+kept current by volunteers.
+
+adsb.im's terms, from its answer to a request that breaks them: non-commercial use, a User-Agent
+with a way to contact the sender (ours names this repo), plain HTTP (HTTPS gets a 403), and
+callsigns grouped for at least 30 s before a POST to routeset; other use needs adsb.im's prior
+approval. So route POSTs go out at least `ROUTE_MIN_GAP_MS` (30 s) apart: a tap within that time
+shows "Looking up route..." until the gap ends, and the plane selected then is looked up. Plain
+HTTP also skips a TLS handshake on the feed task.
+
+A route belongs to a flight NUMBER, not to today's flight: one number can cover several hops a
+day ("ALC-MAD-AMS"), and a stored route can be stale. So `route_pick_leg()` (src/route_leg.h)
+checks every leg against the plane's own position, altitude, vertical rate and track, and the
+card shows a route only when a leg fits (and the server's `plausible` agrees). Routes are no
+longer stored on the device (a flight number's leg changes during the day); the device keeps
+only the last answer, until another plane is looked up.
+
+Not used: adsbdb.com (its callsign routes were wrong for 9 of 16 flights checked against
+FlightAware in Dec 2026) and adsb.lol's copy of the same API (its POST answered with an empty
+body in Oct and Dec 2026).
+
 ## On-device math (implemented in src/geo.h)
 For each aircraft, given home `(lat0, lon0)` and range `R_km` (outer ring):
 1. **Distance** via haversine (km).
